@@ -1,0 +1,964 @@
+{
+  "cases": [
+    {
+      "scenario": "base",
+      "nowMs": 1796088900000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": "4 小时 55 分钟"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": "1 天"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": "4 天"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "今天"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "七天内"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "base",
+      "nowMs": 1796106900000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": "1 天"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": "4 天"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "七天内"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "base",
+      "nowMs": 1796175300000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": "3 天"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "七天内"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "base",
+      "nowMs": 1796434500000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": "今天 · 开始时间未定"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "base",
+      "nowMs": 1796866500000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "after-sync",
+      "nowMs": 1796088900000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": "4 小时 55 分钟"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": "1 天"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": "4 天"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-synced",
+          "time": "12:30–13:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "今天"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-synced",
+          "time": "12-01 13:00",
+          "trailing": "今天"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "七天内"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "after-sync",
+      "nowMs": 1796106900000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": "1 天"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": "4 天"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-synced",
+          "time": "12:30–13:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-synced",
+          "time": "12-01 13:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "七天内"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "after-sync",
+      "nowMs": 1796175300000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": "3 天"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-synced",
+          "time": "12:30–13:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-synced",
+          "time": "12-01 13:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "七天内"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "after-sync",
+      "nowMs": 1796434500000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": "今天 · 开始时间未定"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-synced",
+          "time": "12:30–13:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-synced",
+          "time": "12-01 13:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "after-sync",
+      "nowMs": 1796866500000,
+      "slots": [
+        {
+          "kind": "exam",
+          "itemId": "e-calc",
+          "time": "12-01 14:30",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-circuit",
+          "time": "12-02 09:00",
+          "trailing": null
+        },
+        {
+          "kind": "exam",
+          "itemId": "e-english",
+          "time": "12-05",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-algebra",
+          "time": "10:00–11:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-soon",
+          "time": "11:00–12:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-synced",
+          "time": "12:30–13:00",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-allday",
+          "time": "全天",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "c-circuit",
+          "time": "14:00–15:40",
+          "trailing": null
+        },
+        {
+          "kind": "schedule",
+          "itemId": "s-late",
+          "time": "16:00–17:00",
+          "trailing": null
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-overdue",
+          "time": "11-30 20:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon",
+          "time": "12-01 12:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-synced",
+          "time": "12-01 13:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-soon7",
+          "time": "12-03 18:00",
+          "trailing": "逾期"
+        },
+        {
+          "kind": "todo",
+          "itemId": "t-undated",
+          "time": null,
+          "trailing": "无截止"
+        }
+      ]
+    },
+    {
+      "scenario": "sparse",
+      "nowMs": 1796088900000,
+      "slots": [
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        }
+      ]
+    },
+    {
+      "scenario": "sparse",
+      "nowMs": 1796106900000,
+      "slots": [
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        }
+      ]
+    },
+    {
+      "scenario": "sparse",
+      "nowMs": 1796175300000,
+      "slots": [
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        }
+      ]
+    },
+    {
+      "scenario": "sparse",
+      "nowMs": 1796434500000,
+      "slots": [
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        }
+      ]
+    },
+    {
+      "scenario": "sparse",
+      "nowMs": 1796866500000,
+      "slots": [
+        {
+          "kind": "schedule",
+          "itemId": "s-running",
+          "time": "09:00–09:50",
+          "trailing": "进行中"
+        }
+      ]
+    }
+  ]
+}

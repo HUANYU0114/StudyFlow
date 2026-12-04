@@ -1,0 +1,4 @@
+sdk.dir=/path/to/android-sdk
+flutter.sdk=/path/to/flutter
+flutter.versionName=0.8.10
+flutter.versionCode=8011

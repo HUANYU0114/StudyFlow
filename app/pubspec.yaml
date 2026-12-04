@@ -1,0 +1,36 @@
+name: studyflow
+description: StudyFlow offline-first academic planner.
+publish_to: none
+version: 0.8.10+8011
+environment:
+  sdk: ^3.10.8
+  flutter: '>=3.38.9'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  flutter_riverpod: 2.6.1
+  drift: 2.33.0
+  crypto: 3.0.8
+  cryptography: 2.9.0
+  xml: 6.5.0
+  html: 0.15.6
+  path: 1.9.1
+  sqlite3: 3.5.2
+  qr_flutter: 4.1.0
+  mobile_scanner: 7.1.4
+  file_picker: 10.3.10
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 6.0.0
+  build_runner: 2.15.1
+  drift_dev: 2.33.0
+  pigeon: 27.3.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/education_capture.js
+    - assets/education_page.js
+    - assets/brand/mark.png

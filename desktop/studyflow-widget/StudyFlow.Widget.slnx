@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/StudyFlow.Widget.MockServer/StudyFlow.Widget.MockServer.csproj" />
+    <Project Path="src/StudyFlow.Widget.SelfTest/StudyFlow.Widget.SelfTest.csproj" />
+    <Project Path="src/StudyFlow.Widget/StudyFlow.Widget.csproj" />
+  </Folder>
+</Solution>

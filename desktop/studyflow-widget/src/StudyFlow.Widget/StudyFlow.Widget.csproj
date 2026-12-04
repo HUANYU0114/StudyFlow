@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>StudyFlow.Widget</AssemblyName>
+    <RootNamespace>StudyFlow.Widget</RootNamespace>
+    <Version>0.8.10</Version>
+    <FileVersion>0.8.10.8011</FileVersion>
+    <InformationalVersion>0.8.10+8011</InformationalVersion>
+    <Product>学序 StudyFlow</Product>
+    <Description>桌面层日程组件（考试 / 日程 / 待办）</Description>
+    <!-- 抽屉必须能在未安装 .NET 桌面运行时的机器上启动：
+         正式集成时可改为 self-contained；此处保持框架依赖，体积小、便于开发期替换。 -->
+    <SelfContained>false</SelfContained>
+    <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- WFO0003：WinForms 建议用 ApplicationHighDpiMode 而不是清单里的 dpiAware。
+         这里是 WPF 主程序（不用 WinForms 的 Application.Run），DPI 必须由清单声明为
+         PerMonitorV2，所以这条警告不适用，显式关掉并留下原因。 -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <!-- 无第三方 NuGet 包：全部依赖 .NET 运行时自带程序集 -->
+    <DisableImplicitNuGetFallbackFolder>true</DisableImplicitNuGetFallbackFolder>
+  </PropertyGroup>
+
+  <!--
+    没有 PackageReference：UseWPF / UseWindowsForms 已隐含对 Microsoft.WindowsDesktop.App
+    的框架引用，整棵树只依赖 .NET 运行时自带程序集，离线、无 NuGet 源也能构建。
+  -->
+
+  <ItemGroup>
+    <!--
+      UseWindowsForms=true 会让 SDK 全局导入 System.Drawing 与 System.Windows.Forms，
+      这会和 WPF 的 Brush / Color / Point / TextBox / CheckBox / ComboBox 大面积撞名（CS0104）。
+      这里撤掉全局导入：WinForms 照旧可用（托盘 NotifyIcon），但用到的文件自己写 using。
+    -->
+    <Using Remove="System.Drawing" />
+    <Using Remove="System.Windows.Forms" />
+  </ItemGroup>
+
+</Project>

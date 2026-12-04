@@ -1,0 +1,439 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/developer_mode.dart';
+import '../../app/education_update_runtime.dart';
+import '../../app/providers.dart';
+import '../../data/education_update_state.dart';
+import '../../integrations/education_boundary.dart';
+import '../design/components.dart';
+import '../design/theme.dart';
+import 'education_import_page.dart';
+
+enum _EducationView {
+  login('官方登录'),
+  automatic('自动更新');
+
+  const _EducationView(this.title);
+  final String title;
+}
+
+class EducationSettingsPage extends ConsumerStatefulWidget {
+  const EducationSettingsPage({super.key}) : _view = null;
+  const EducationSettingsPage._(this._view);
+  const EducationSettingsPage.automatic({super.key})
+    : _view = _EducationView.automatic;
+  final _EducationView? _view;
+
+  @override
+  ConsumerState<EducationSettingsPage> createState() =>
+      _EducationSettingsPageState();
+}
+
+class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
+  late final _updates = EducationUpdateRepository(ref.read(databaseProvider));
+  late final _runtime = ref.read(educationUpdateRuntimeProvider);
+  final _education = EducationBoundary();
+  EducationUpdateState? _state;
+  Set<EducationDataset> _scopes = const {};
+  ({bool enabled, int multiplier, Set<EducationDataset> scopes})? _draft;
+  String? _message;
+  List<String> _trace = const [];
+  List<String> _lastRun = const [];
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final state = await _updates.initializeSchedule();
+      final scopes = await _updates.scopes();
+      final lastRun = await _updates.lastRun();
+      if (mounted) {
+        setState(() {
+          _state = state;
+          _scopes = scopes;
+          _lastRun = lastRun;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _message = '无法读取本机教务状态。');
+    }
+  }
+
+  Future<void> _act(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _message = null;
+      _trace = const [];
+    });
+    try {
+      await action();
+    } catch (_) {
+      if (mounted) setState(() => _message = '教务操作未完成。');
+    } finally {
+      if (mounted) {
+        await _load();
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _openOfficial({required bool direct}) => _act(() async {
+    await _runtime.enterManual();
+    try {
+      if (!mounted) return;
+      final ready = direct
+          ? await _education.openOfficial()
+          : await _education.authenticate();
+      if (!ready || !mounted) return;
+      final catalog = await _education.readTerms(cancelled: () => !mounted);
+      if (!mounted) return;
+      if (catalog.terms.isNotEmpty || catalog.result.available) {
+        await _updates.authenticated(
+          now: DateTime.now(),
+          verifiedOfficialLogin: !direct,
+        );
+      } else {
+        await _updates.observed(catalog.result, DateTime.now());
+      }
+    } finally {
+      _runtime.leaveManual();
+    }
+  });
+
+  Future<void> _manualImport() => _act(() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        settings: const RouteSettings(name: '/settings/education/import'),
+        builder: (_) => const EducationImportPage(),
+      ),
+    );
+  });
+
+  Future<void> _runUpdate() => _act(() async {
+    final trace = await _runtime.run(DateTime.now(), immediate: true);
+    if (mounted) {
+      setState(() {
+        _trace = trace;
+        _message = trace.lastOrNull;
+      });
+    }
+  });
+
+  Future<void> _open(_EducationView view) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        settings: RouteSettings(name: '/settings/education/${view.name}'),
+        builder: (_) => EducationSettingsPage._(view),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
+  String _time(BuildContext context, int? epoch) {
+    if (epoch == null) return '暂无记录';
+    final locale = MaterialLocalizations.of(context);
+    final date = DateTime.fromMillisecondsSinceEpoch(epoch);
+    final time = locale.formatTimeOfDay(TimeOfDay.fromDateTime(date));
+    return '${locale.formatShortDate(date)} $time';
+  }
+
+  Widget _automatic(BuildContext context, EducationUpdateState state) {
+    final draft =
+        _draft ??
+        (
+          enabled: state.automatic,
+          multiplier: state.multiplier,
+          scopes: _scopes,
+        );
+    final changed =
+        draft.enabled != state.automatic ||
+        draft.multiplier != state.multiplier ||
+        !setEquals(draft.scopes, _scopes);
+    final now = DateTime.now();
+    final retry = state.retryNotBefore;
+    final phase = switch (state) {
+      _ when state.phase == 'authenticating' => '等待官方登录回调',
+      _ when state.phase == 'refreshing' => '正在刷新教务连接',
+      _ when state.phase == 'collecting' => '正在采集教务数据',
+      _ when state.phase == 'comparing' => '正在比对教务数据',
+      _ when state.inFlight => '正在启动更新',
+      _ when state.requiresUserLogin => '等待重新登录',
+      _ when !state.automatic => '自动更新已关闭',
+      _ when !state.authenticatedOnce => '等待首次官方登录',
+      _ when retry != null && retry > now.millisecondsSinceEpoch =>
+        '更新未完成，${_time(context, retry)}后可重试',
+      _ when state.automaticDue(now) => '已到期，待更新',
+      _ when state.phase == 'failed' => '最近更新未完成',
+      _ when state.phase == 'succeeded' => '最近一次更新成功',
+      _ => '等待到期',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSection(
+          title: '更新状态',
+          children: [
+            ListTile(
+              title: const Text('最近成功更新'),
+              subtitle: Text(_time(context, state.lastSuccess)),
+            ),
+            ListTile(
+              title: const Text('当前异常'),
+              subtitle: Text(state.lastFailure ?? '无'),
+              trailing: state.blocked == 'authentication'
+                  ? TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _openOfficial(direct: false),
+                      child: const Text('重新登录'),
+                    )
+                  : null,
+            ),
+            ListTile(title: const Text('任务状态'), subtitle: Text(phase)),
+            ListTile(
+              title: const Text('最近尝试'),
+              subtitle: Text(_time(context, state.lastAttempt)),
+            ),
+            if (state.automatic)
+              ListTile(
+                title: const Text('计划到期时间'),
+                subtitle: Text(
+                  state.nextDueAt == null
+                      ? '首次更新待执行'
+                      : _time(context, state.nextDueAt),
+                ),
+              ),
+            if (_lastRun.isNotEmpty && !state.automaticDue(now) ||
+                _lastRun.isNotEmpty &&
+                    (state.inFlight ||
+                        state.phase == 'pending' ||
+                        state.phase == 'failed'))
+              ListTile(
+                title: const Text('最近执行结果'),
+                subtitle: Text(_lastRun.join('\n')),
+              ),
+          ],
+        ),
+        SettingsSection(
+          title: '更新方式',
+          children: [
+            SwitchListTile(
+              title: const Text('周期自动更新'),
+              subtitle: const Text('完成官方认证后，冷启动更新，回到前台时按间隔补更。'),
+              value: draft.enabled,
+              onChanged: _busy
+                  ? null
+                  : (enabled) => setState(() {
+                      _draft = (
+                        enabled: enabled,
+                        multiplier: draft.multiplier,
+                        scopes: draft.scopes,
+                      );
+                    }),
+            ),
+            if (draft.enabled)
+              ListTile(
+                title: const Text('更新间隔'),
+                trailing: DropdownButton<int>(
+                  value: draft.multiplier,
+                  items: const [
+                    DropdownMenuItem(value: 1, child: Text('标准')),
+                    DropdownMenuItem(value: 2, child: Text('标准的 2 倍')),
+                    DropdownMenuItem(value: 4, child: Text('标准的 4 倍')),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (choice) {
+                          if (choice != null) {
+                            setState(
+                              () => _draft = (
+                                enabled: draft.enabled,
+                                multiplier: choice,
+                                scopes: draft.scopes,
+                              ),
+                            );
+                          }
+                        },
+                ),
+              ),
+          ],
+        ),
+        SettingsSection(
+          title: '更新范围',
+          children: [
+            for (final scope in EducationDataset.values)
+              SwitchListTile(
+                title: Text(scope.label),
+                value: draft.scopes.contains(scope),
+                onChanged:
+                    _busy ||
+                        draft.scopes.length == 1 && draft.scopes.contains(scope)
+                    ? null
+                    : (enabled) => setState(() {
+                        final scopes = {...draft.scopes};
+                        if (enabled) {
+                          scopes.add(scope);
+                        } else {
+                          scopes.remove(scope);
+                        }
+                        _draft = (
+                          enabled: draft.enabled,
+                          multiplier: draft.multiplier,
+                          scopes: scopes,
+                        );
+                      }),
+              ),
+          ],
+        ),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: FlowMetrics.gap,
+          runSpacing: FlowMetrics.gap,
+          children: [
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(
+                      () => _draft = (
+                        enabled: false,
+                        multiplier: 1,
+                        scopes: EducationDataset.values.toSet(),
+                      ),
+                    ),
+              child: const Text('恢复默认'),
+            ),
+            TextButton(
+              onPressed: _busy || !changed
+                  ? null
+                  : () => setState(() => _draft = null),
+              child: const Text('取消'),
+            ),
+            OutlinedButton(
+              onPressed: _busy || changed ? null : _runUpdate,
+              child: const Text('立即更新'),
+            ),
+            FilledButton(
+              onPressed: _busy || !changed
+                  ? null
+                  : () => _act(() async {
+                      await _updates.configure(
+                        draft.enabled,
+                        draft.multiplier,
+                        datasets: draft.scopes,
+                      );
+                      await _runtime.refreshSchedule();
+                      if (mounted) setState(() => _draft = null);
+                    }),
+              child: const Text('保存设置'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(educationUpdateRevisionProvider, (_, _) => _load());
+    final state = _state;
+    final view = widget._view;
+    return Scaffold(
+      appBar: AppBar(title: Text(view?.title ?? '教务接入')),
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 980),
+            child: ListView(
+              padding: const EdgeInsets.all(FlowMetrics.inset),
+              children: [
+                if (_busy || state == null && _message == null)
+                  const LinearProgressIndicator(),
+                if (_message case final message?)
+                  SettingsSection(children: [ListTile(title: Text(message))]),
+                if (view == _EducationView.automatic && state != null)
+                  _automatic(context, state),
+                if (view != _EducationView.automatic && state != null)
+                  SettingsSection(
+                    title: '学校官方登录',
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.school_outlined),
+                        title: Text(switch (state.blocked) {
+                          'authentication' => '需要重新认证',
+                          'restricted' => '学校页面限制了访问',
+                          _ when state.lastConnected != null => '已连接教务',
+                          _ => '尚未确认教务连接',
+                        }),
+                        subtitle: Text(
+                          '最近成功连接：${_time(context, state.lastConnected)}',
+                        ),
+                      ),
+                      if (view == _EducationView.login)
+                        Padding(
+                          padding: const EdgeInsets.all(FlowMetrics.field),
+                          child: Wrap(
+                            spacing: FlowMetrics.gap,
+                            runSpacing: FlowMetrics.gap,
+                            children: [
+                              FilledButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _openOfficial(direct: true),
+                                child: const Text('打开官方教务'),
+                              ),
+                              OutlinedButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _openOfficial(direct: false),
+                                child: const Text('重新登录'),
+                              ),
+                              TextButton(
+                                onPressed: _busy ? null : _manualImport,
+                                child: const Text('前往手动导入'),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                if (view == null)
+                  SettingsSection(
+                    children: [
+                      for (final view in _EducationView.values)
+                        ListTile(
+                          title: Text(view.title),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: _busy ? null : () => _open(view),
+                        ),
+                      ListTile(
+                        title: const Text('手动导入'),
+                        subtitle: const Text('选择学期和资料，预览后再导入。'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: _busy ? null : _manualImport,
+                      ),
+                    ],
+                  ),
+                if (ref.watch(developerModeProvider) && _trace.isNotEmpty)
+                  ExpansionTile(
+                    title: const Text('教务执行日志'),
+                    children: [
+                      for (final line in _trace) ListTile(title: Text(line)),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

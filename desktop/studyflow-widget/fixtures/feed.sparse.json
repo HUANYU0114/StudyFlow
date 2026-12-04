@@ -1,0 +1,70 @@
+{
+  "v": 2,
+  "feed": {
+    "v": 2,
+    "generatedAtUtcMs": 1796088900000,
+    "day": "2026-12-01",
+    "horizonHours": 4,
+    "validUntilUtcMs": 1796140800000,
+    "nextRecomputeAtUtcMs": 1796089800000,
+    "sourceFingerprint": "i1:1764550000000/a0:0",
+    "totalCandidates": 1,
+    "exams": [],
+    "schedules": [
+      {
+        "kind": "schedule",
+        "itemId": "s-running",
+        "title": "小组讨论",
+        "band": 0,
+        "day": "2026-12-01",
+        "startsAtUtcMs": 1796086800000,
+        "endsAtUtcMs": 1796089800000,
+        "expiresAtUtcMs": 1796089800000,
+        "location": "教西A101",
+        "accent": 4285299711,
+        "timeShape": "clockRange",
+        "trailing": "inProgress",
+        "canToggle": false,
+        "inProgress": true,
+        "allDay": false
+      }
+    ],
+    "todos": [],
+    "warnings": [
+      "当前无生效学期，日程区不含课程"
+    ]
+  },
+  "layout": {
+    "slots": [
+      {
+        "kind": "schedule",
+        "itemId": "s-running",
+        "title": "小组讨论",
+        "band": 0,
+        "day": "2026-12-01",
+        "startsAtUtcMs": 1796086800000,
+        "endsAtUtcMs": 1796089800000,
+        "expiresAtUtcMs": 1796089800000,
+        "location": "教西A101",
+        "accent": 4285299711,
+        "timeShape": "clockRange",
+        "trailing": "inProgress",
+        "canToggle": false,
+        "inProgress": true,
+        "allDay": false
+      }
+    ],
+    "quota": {
+      "exam": 0,
+      "schedule": 1,
+      "todo": 0
+    },
+    "available": {
+      "exam": 0,
+      "schedule": 1,
+      "todo": 0
+    },
+    "totalCandidates": 1,
+    "overflow": 0
+  }
+}
