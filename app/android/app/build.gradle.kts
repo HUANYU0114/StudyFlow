@@ -21,7 +21,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.studyflow.mobile"
+        applicationId = "app.studyflow.publicrelease"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

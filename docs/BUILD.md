@@ -42,7 +42,7 @@ flutter build apk --release --target-platform android-arm64 `
 Set-Location ..
 ```
 
-选择本机独立 keystore 后，使用 Build Tools 36.0.0 的 `zipalign -P 16` 和 `apksigner` 对产物对齐、签名并独立验证。机密不要放在项目文件中。公开发行的签名方式由维护者另行决定。
+本工程使用公开包名 `app.studyflow.publicrelease`，Kotlin namespace 和 Flutter 方法通道沿用 8011。自行发行请使用独立的应用 ID 和你管理的 keystore。使用 Build Tools 36.0.0 的 `zipalign -P 16` 和 `apksigner` 对 APK 对齐、签名并独立验证。维护者使用专用发行证书签署官方 APK。私钥和密码在本机单独保管。
 
 ## Windows x64
 
