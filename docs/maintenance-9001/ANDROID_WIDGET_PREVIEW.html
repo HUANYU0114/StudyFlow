@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>学序 · Android 桌面组件预览</title>
+<style>
+  :root { color-scheme:light; --bg:#f6f4fa; --panel:#fffdff; --ink:#272139; --muted:#635a72; --line:#ded7eb; --accent:#674999; --exam:#f8eaee; --urgent:#a23b48; }
+  :root[data-theme="dark"] { color-scheme:dark; --bg:#191523; --panel:#251e33; --ink:#f0e9fa; --muted:#c0b7cf; --line:#40384f; --accent:#d0b6ff; --exam:#462a38; --urgent:#f6b2b9; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--ink); font:15px/1.4 system-ui,"Microsoft YaHei",sans-serif; }
+  main { max-width:660px; margin:auto; }
+  h1 { font-size:21px; margin:0; }
+  p { color:var(--muted); margin:6px 0 12px; }
+  .tools { display:flex; flex-wrap:wrap; gap:6px; margin-block-end:12px; }
+  button { font:inherit; color:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--panel); cursor:pointer; }
+  button[aria-pressed="true"] { color:var(--accent); border-color:var(--accent); }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .grid { display:flex; flex-wrap:wrap; gap:16px; }
+  figure { margin:0; }
+  figcaption { color:var(--muted); margin-block-end:4px; }
+  .widget { inline-size:301px; block-size:var(--slot); overflow:hidden; display:flex; flex-direction:column; gap:6px; border:1px solid var(--line); border-radius:20px; padding:8px 10px; background:var(--panel); font-size:calc(14px * var(--scale, 1)); line-height:1.14; }
+  .compact { --slot:136px; }
+  .detailed { --slot:219px; gap:5px; padding-block:7px; }
+  .heading, .exam-line, .task { display:flex; align-items:baseline; justify-content:space-between; gap:6px; }
+  .heading strong { color:var(--accent); }
+  small, time { color:var(--muted); font-size:.8em; }
+  .exam { padding:6px 8px; border-radius:10px; background:var(--exam); }
+  .exam small, .course small { display:block; margin-block-start:2px; }
+  .countdown { color:var(--urgent); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .tasks { display:grid; gap:4px; }
+  .task + .task { border-block-start:1px solid var(--line); padding-block-start:4px; }
+  .course { border-block-start:1px solid var(--line); padding-block-start:5px; }
+  [data-scale="1.3"] .detailed .optional, [data-scale="1.4"] .detailed .optional { display:none; }
+  [data-scale="1.3"] .compact .venue, [data-scale="1.4"] .compact .venue { display:none; }
+  @media (max-width:345px) { body { padding-inline:8px; } }
+</style>
+<main>
+  <h1>学序 Android 桌面组件</h1>
+  <p>固定槽位与虚构数据。计时由 HTML 模拟。</p>
+  <div class="tools" aria-label="组件预览设置">
+    <button data-scale="1" aria-pressed="true">1×</button><button data-scale="1.2" aria-pressed="false">1.2×</button>
+    <button data-scale="1.3" aria-pressed="false">1.3×</button><button data-scale="1.4" aria-pressed="false">1.4×</button>
+    <button id="theme" aria-pressed="false">深色</button><button id="countdown">模拟倒计时到零</button>
+  </div>
+  <div class="grid">
+    <figure>
+      <figcaption>4×2 · 301 × 136 dp</figcaption>
+      <section class="widget compact" aria-label="4×2 桌面组件">
+        <div class="heading"><strong>学序</strong><time>12 月 10 日</time></div>
+        <div class="exam">
+          <div class="exam-line"><strong>数字电路期末</strong><strong class="countdown" aria-live="polite">00:03</strong></div>
+          <small><time>今天 19:00</time><span class="venue"> · 教学楼 201</span></small>
+        </div>
+        <div class="task"><span>待办 · 带计算器</span><small>今天</small></div>
+      </section>
+    </figure>
+    <figure>
+      <figcaption>4×4 · 301 × 219 dp</figcaption>
+      <section class="widget detailed" aria-label="4×4 桌面组件">
+        <div class="heading"><strong>学序</strong><time>12 月 10 日 · 周四</time></div>
+        <div class="exam">
+          <div class="exam-line"><strong>数字电路期末</strong><strong class="countdown" aria-live="polite">00:03</strong></div>
+          <small><time>今天 19:00</time> · 教学楼 201</small>
+        </div>
+        <div class="tasks">
+          <div class="task"><span>待办 · 带计算器</span><small>今天</small></div>
+          <div class="task"><span>整理实验笔记</span><small>明天</small></div>
+          <div class="task optional"><span>提交实验报告</span><small>周一</small></div>
+        </div>
+        <div class="course"><strong>下一节 · 信号与系统</strong><small>明天 08:30 · 教学楼 203</small></div>
+      </section>
+    </figure>
+  </div>
+</main>
+<script>
+  const root = document.documentElement;
+  const scales = document.querySelectorAll('button[data-scale]');
+  const theme = document.querySelector('#theme');
+  const counts = document.querySelectorAll('.countdown');
+  if (new URLSearchParams(location.search).get('theme') === 'dark') setTheme(true);
+  function setTheme(dark) {
+    root.dataset.theme = dark ? 'dark' : 'light';
+    theme.setAttribute('aria-pressed', dark);
+  }
+  theme.addEventListener('click', () => setTheme(root.dataset.theme !== 'dark'));
+  for (const button of scales) {
+    button.addEventListener('click', () => {
+      root.dataset.scale = button.dataset.scale;
+      root.style.setProperty('--scale', button.dataset.scale);
+      for (const item of scales) item.setAttribute('aria-pressed', item === button);
+    });
+  }
+  let timer;
+  document.querySelector('#countdown').addEventListener('click', () => {
+    clearInterval(timer);
+    const ends = Date.now() + 3000;
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((ends - Date.now()) / 1000));
+      for (const count of counts) count.textContent = seconds ? '00:0' + seconds : '已开考';
+      if (!seconds) clearInterval(timer);
+    };
+    tick();
+    timer = setInterval(tick, 100);
+  });
+</script>
+</html>
