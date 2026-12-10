@@ -16,6 +16,11 @@ class MainActivity : FlutterActivity() {
     private var syncStorage: MethodChannel? = null
     private var syncNetwork: SyncNetwork? = null
 
+    override fun onResume() {
+        super.onResume()
+        StudyWidget.render(this)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger

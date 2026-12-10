@@ -1,6 +1,7 @@
 package app.studyflow.mobile
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.job.JobInfo
@@ -16,6 +17,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.Build
+import android.os.SystemClock
 import android.util.SizeF
 import android.util.TypedValue
 import kotlin.math.min
@@ -29,6 +31,7 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -61,6 +64,7 @@ internal object StudyWidget {
     const val JOB = 6001
     const val CLICK = "app.studyflow.mobile.WIDGET_CLICK"
     const val REFRESH = "app.studyflow.mobile.WIDGET_REFRESH"
+    private const val COUNTDOWN_BOUNDARY = "app.studyflow.mobile.WIDGET_COUNTDOWN_BOUNDARY"
     const val CHANNEL = "app.studyflow.mobile/widget"
     var openItem: String? = null
     private fun prefs(c: Context) = c.getSharedPreferences("studyflow-widget", Context.MODE_PRIVATE)
@@ -136,12 +140,18 @@ internal object StudyWidget {
         val editor = prefs(c).edit()
         ids.forEach { editor.remove("style.$it") }
         editor.apply()
+        if (instances(c).none { it.first !in ids }) {
+            val alarm = c.getSystemService(AlarmManager::class.java)
+            alarm.cancel(alarmSender(c, REFRESH, 6001))
+            alarm.cancel(alarmSender(c, COUNTDOWN_BOUNDARY, 6002))
+        }
     }
 
     fun receive(c: Context, i: Intent) {
         when (i.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED, REFRESH -> update(c)
+            COUNTDOWN_BOUNDARY, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> render(c)
             CLICK -> {
                 val source = i.getStringExtra("item") ?: return
                 val revision = i.getIntExtra("revision", -1)
@@ -174,7 +184,7 @@ internal object StudyWidget {
         options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 }
             ?.toFloat() ?: 240f,
         options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 }
-            ?.toFloat() ?: if (detailed) 230f else 134f,
+            ?.toFloat() ?: if (detailed) 255f else 134f,
     )
 
     private fun launcherSizes(options: Bundle): List<SizeF> =
@@ -195,10 +205,12 @@ internal object StudyWidget {
 
     private data class SectionRows(val section: Section, val rows: List<JSONObject>, val preferred: Int)
 
-    private fun sections(feed: JSONObject, style: JSONObject): List<SectionRows> =
+    private fun sections(feed: JSONObject, style: JSONObject, now: Long): List<SectionRows> =
         Section.entries.filter { style.optBoolean("show-${it.key}", true) }.mapNotNull { section ->
             val items = feed.optJSONArray(section.feedKey) ?: return@mapNotNull null
-            val rows = (0 until items.length()).mapNotNull(items::optJSONObject)
+            val rows = (0 until items.length()).mapNotNull(items::optJSONObject).filter { row ->
+                section != Section.EXAM || row.optLong("endsAtUtcMs").let { it == 0L || it > now }
+            }
             if (rows.isEmpty()) null else SectionRows(
                 section, rows, style.optInt(section.key, 2).coerceIn(1, 6),
             )
@@ -212,20 +224,25 @@ internal object StudyWidget {
     }.lineHeight
 
     private fun fitRows(
-        groups: List<SectionRows>, height: Int, rowHeight: Int, headingHeight: Int,
+        groups: List<SectionRows>, height: Int, rowHeight: Int, headingHeight: Int, examHeight: (JSONObject) -> Int,
     ): List<Int> {
         val counts = MutableList(groups.size) { 0 }
         var remaining = height
+        fun cost(index: Int): Int {
+            val group = groups[index]
+            if (group.section == Section.EXAM) return examHeight(group.rows[counts[index]])
+            return rowHeight + if (counts[index] == 0) headingHeight else 0
+        }
         while (remaining >= rowHeight) {
             val eligible = groups.indices.filter { index ->
                 counts[index] < groups[index].rows.size &&
-                    rowHeight + (if (counts[index] == 0) headingHeight else 0) <= remaining
+                    cost(index) <= remaining
             }
             val next = eligible.firstOrNull { counts[it] == 0 }
                 ?: eligible.filter { counts[it] < groups[it].preferred }.minByOrNull { counts[it] }
                 ?: eligible.minByOrNull { groups[it].rows[counts[it]].optInt("band") }
                 ?: break
-            remaining -= rowHeight + (if (counts[next] == 0) headingHeight else 0)
+            remaining -= cost(next)
             counts[next]++
         }
         return counts
@@ -259,6 +276,43 @@ internal object StudyWidget {
         return if (base / .05 >= 1.05 / base) Color.BLACK else Color.WHITE
     }
 
+    private fun alarmSender(c: Context, action: String, request: Int) =
+        PendingIntent.getBroadcast(c, request,
+            Intent(c, CompactStudyWidget::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    private fun renderCountdownBoundary(c: Context, feed: JSONObject, now: Long, exact: Boolean): Boolean {
+        val alarm = c.getSystemService(AlarmManager::class.java)
+        val sender = alarmSender(c, COUNTDOWN_BOUNDARY, 6002)
+        val exams = feed.optJSONArray("exams")
+        var startBoundary = Long.MAX_VALUE
+        for (index in 0 until (exams?.length() ?: 0)) {
+            val start = exams?.optJSONObject(index)?.optLong("startsAtUtcMs") ?: continue
+            if (start > now) startBoundary = minOf(startBoundary, start)
+        }
+        val midnight = Calendar.getInstance().apply {
+            timeInMillis = now
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val next = minOf(startBoundary, midnight)
+        if (exact && next == startBoundary) {
+            try {
+                // Chronometer itself continues past zero. Redraw once at the exam start,
+                // including while idle, without starting the Flutter background worker.
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, sender)
+                return true
+            } catch (_: SecurityException) {
+                // Permission can be revoked between checking and setting the alarm.
+            }
+        }
+        alarm.set(AlarmManager.RTC, next, sender)
+        return false
+    }
+
     fun render(c: Context) {
         val ids = instances(c)
         if (ids.isEmpty()) return
@@ -267,20 +321,21 @@ internal object StudyWidget {
         val feed = doc.optJSONObject("feed") ?: JSONObject()
         val m = AppWidgetManager.getInstance(c)
         val now = System.currentTimeMillis()
+        val alarm = c.getSystemService(AlarmManager::class.java)
+        val restricted = Build.VERSION.SDK_INT >= 28 &&
+            c.getSystemService(ActivityManager::class.java).isBackgroundRestricted
+        val live = renderCountdownBoundary(c, feed, now,
+            !restricted && (Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()))
         val boundary = feed.optLong("nextRecomputeAtUtcMs", 0)
-        if (boundary > now) {
-            val alarm = c.getSystemService(AlarmManager::class.java)
-            val sender = PendingIntent.getBroadcast(c, 6001,
-                Intent(c,CompactStudyWidget::class.java).setAction(REFRESH),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            alarm.set(AlarmManager.RTC, boundary, sender)
-        }
+        val refresh = alarmSender(c, REFRESH, 6001)
+        if (boundary > now) alarm.set(AlarmManager.RTC, boundary, refresh)
+        else alarm.cancel(refresh)
         for ((id, detailed) in ids) {
             val style = style(c,id)
             val options = m.getAppWidgetOptions(id)
             val sizes = launcherSizes(options)
             val fallback = minimumSize(options, detailed)
-            fun layout(size: SizeF) = layout(c, id, detailed, size, style, doc, now)
+            fun layout(size: SizeF) = layout(c, id, detailed, size, style, doc, now, live = live)
             val views = if (Build.VERSION.SDK_INT >= 31 && sizes.size in 1..4) {
                 RemoteViews(sizes.associateWith(::layout))
             } else {
@@ -301,7 +356,7 @@ internal object StudyWidget {
         val info = AppWidgetManager.getInstance(c).getAppWidgetInfo(id) ?: return null
         val detailed = info.provider.className == DetailedStudyWidget::class.java.name
         val options = AppWidgetManager.getInstance(c).getAppWidgetOptions(id)
-        val size = minimumSize(options, detailed)
+        val size = launcherSizes(options).minByOrNull { it.width * it.height } ?: minimumSize(options, detailed)
         val doc = try { JSONObject(prefs(c).getString("feed", "{}") ?: "{}") }
             catch (_: Exception) { JSONObject() }
         return size to layout(c, id, detailed, size, style, doc, System.currentTimeMillis(), preview = true)
@@ -309,7 +364,7 @@ internal object StudyWidget {
 
     private fun layout(
         c: Context, id: Int, detailed: Boolean, size: SizeF, style: JSONObject,
-        doc: JSONObject, now: Long, preview: Boolean = false,
+        doc: JSONObject, now: Long, preview: Boolean = false, live: Boolean = false,
     ): RemoteViews {
         val dark = when (style.optInt("theme")) {
             1 -> false
@@ -338,7 +393,16 @@ internal object StudyWidget {
         if (!preview) views.setOnClickPendingIntent(R.id.widget_title, open(c,id,"calendar",null))
         views.removeAllViews(R.id.widget_rows)
         fun dp(dp: Float): Int = (dp * c.resources.displayMetrics.density).roundToInt()
-        val groups = sections(feed, style)
+        val availableGroups = sections(feed, style, now)
+        val groups = if (!detailed && availableGroups.any { it.section == Section.EXAM }) {
+            availableGroups.sortedBy { group ->
+                when (group.section) {
+                    Section.EXAM -> 0
+                    Section.TODO -> 1
+                    Section.SCHEDULE -> 2
+                }
+            }
+        } else availableGroups
         val total = groups.sumOf { it.rows.size }
         val statusLabel = when {
             feed.optLong("validUntilUtcMs", 0) <= now -> "等待刷新 · 打开学序"
@@ -351,19 +415,34 @@ internal object StudyWidget {
         val headingSp = 11 * factor
         val headingHeight = lineHeight(c, headingSp) + dp(2f)
         val rowHeight = maxOf(dp(24f), maxOf(lineHeight(c, rowSp), lineHeight(c, detailSp)) + dp(4f))
-        val detailHeight = rowHeight + lineHeight(c, detailSp)
+        val detailLine = lineHeight(c, detailSp)
         val footerHeight = maxOf(dp(12f), lineHeight(c, 10 * factor))
         val bodyHeight = dp(size.height) - 2 * dp(5f) - maxOf(dp(18f), lineHeight(c, 13 * factor))
-        var counts = fitRows(groups, bodyHeight, rowHeight, headingHeight)
+        val titlePaint = TextView(c).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, rowSp)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }.paint
+        val detailPaint = TextView(c).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, detailSp)
+        }.paint
+        val examWidth = dp(size.width) - dp(32f)
+        fun titleLines(slot: JSONObject) =
+            if (titlePaint.measureText(slot.optString("title")) > examWidth) 2 else 1
+        fun examHeight(slot: JSONObject) =
+            lineHeight(c, rowSp) * titleLines(slot) + detailLine + dp(6f) + 2
+        var counts = fitRows(groups, bodyHeight, rowHeight, headingHeight, ::examHeight)
         val hasFooter = statusLabel.isNotEmpty() || counts.sum() < total
         val available = bodyHeight - if (hasFooter) footerHeight else 0
-        if (hasFooter) counts = fitRows(groups, available, rowHeight, headingHeight)
-        val visible = counts.sum()
-        val showDetails = detailed && visible > 0 &&
-            visible * detailHeight + counts.count { it > 0 } * headingHeight <= available
-        val rowLayout = if (showDetails) R.layout.study_widget_row_detail else R.layout.study_widget_row
-
-        val displayOrder = listOf(Section.SCHEDULE, Section.EXAM, Section.TODO)
+        if (hasFooter) counts = fitRows(groups, available, rowHeight, headingHeight, ::examHeight)
+        val used = groups.indices.sumOf { index ->
+            if (groups[index].section == Section.EXAM) {
+                groups[index].rows.take(counts[index]).sumOf(::examHeight)
+            } else if (counts[index] > 0) {
+                counts[index] * rowHeight + headingHeight
+            } else 0
+        }
+        var remaining = available - used
+        val displayOrder = listOf(Section.EXAM, Section.SCHEDULE, Section.TODO)
         for (section in displayOrder) {
             val index = groups.indexOfFirst { it.section == section }
             if (index < 0 || counts[index] == 0) continue
@@ -377,15 +456,54 @@ internal object StudyWidget {
             heading.setTextViewText(R.id.widget_section_title, title)
             heading.setTextViewTextSize(R.id.widget_section_title, TypedValue.COMPLEX_UNIT_SP, headingSp)
             heading.setTextColor(R.id.widget_section_title, readableInk(section.ink, bg))
-            views.addView(R.id.widget_rows, heading)
+            if (section != Section.EXAM) views.addView(R.id.widget_rows, heading)
             for ((rowIndex, slot) in rows.withIndex()) {
                 val kind = section.key
                 val key = "$kind/$rowIndex"
-                val row = RemoteViews(c.packageName, rowLayout)
+                if (section == Section.EXAM) {
+                    val row = RemoteViews(c.packageName, R.layout.study_widget_row_exam)
+                    val examSurface = if (dark) 0xff462a38.toInt() else 0xfff8eaee.toInt()
+                    val examInk = if (dark) 0xfff6b2b9.toInt() else 0xffa23b48.toInt()
+                    val start = slot.optLong("startsAtUtcMs")
+                    val clock = if (start in 1..now) "已开考" else ""
+                    val showClock = start > now && live && Build.VERSION.SDK_INT >= 24
+                    val date = if (start == 0L) slot.optString("day").takeLast(5) else dateAndTime(start, now)
+                    val venue = slot.optString("location")
+                    val subtitle = "$date · $venue"
+                    val clockWidth = if (showClock) detailPaint.measureText("00:00:00") else detailPaint.measureText(clock)
+                    val showVenue = venue.isNotBlank() && style.optBoolean("showExamVenue", true) &&
+                        detailPaint.measureText(subtitle) + clockWidth + dp(8f) <= examWidth
+                    row.setInt(R.id.row_exam, "setBackgroundColor", (examSurface and 0x00ffffff) or (alpha shl 24))
+                    row.setTextViewText(R.id.row_name, slot.optString("title"))
+                    row.setInt(R.id.row_name, "setMaxLines", titleLines(slot))
+                    row.setTextViewText(R.id.row_detail, if (showVenue) subtitle else date)
+                    row.setTextViewText(R.id.row_time, clock)
+                    row.setTextColor(R.id.row_name, readableInk(examInk, examSurface))
+                    row.setTextColor(R.id.row_detail, readableInk(examInk, examSurface))
+                    row.setTextColor(R.id.row_time, readableInk(examInk, examSurface))
+                    row.setTextColor(R.id.exam_clock, readableInk(examInk, examSurface))
+                    row.setTextViewTextSize(R.id.row_name, TypedValue.COMPLEX_UNIT_SP, rowSp)
+                    for (field in listOf(R.id.row_time, R.id.row_detail, R.id.exam_clock)) {
+                        row.setTextViewTextSize(field, TypedValue.COMPLEX_UNIT_SP, detailSp)
+                    }
+                    row.setViewVisibility(R.id.row_time, if (clock.isEmpty()) View.GONE else View.VISIBLE)
+                    if (showClock && Build.VERSION.SDK_INT >= 24) {
+                        row.setChronometerCountDown(R.id.exam_clock, true)
+                        row.setChronometer(R.id.exam_clock, SystemClock.elapsedRealtime() + start - now, null, true)
+                        row.setViewVisibility(R.id.exam_clock, View.VISIBLE)
+                    }
+                    if (!preview) row.setOnClickPendingIntent(R.id.row_exam, open(c, id, kind, slot, key))
+                    views.addView(R.id.widget_rows, row)
+                    continue
+                }
+                val showDetails = detailed && slot.optString("location").isNotBlank() &&
+                    remaining >= detailLine
+                if (showDetails) remaining -= detailLine
+                val row = RemoteViews(c.packageName,
+                    if (showDetails) R.layout.study_widget_row_detail else R.layout.study_widget_row)
                 val item = slot.optString("itemId")
                 row.setTextViewText(R.id.row_name, slot.optString("title"))
                 val time = when (kind) {
-                    "exam" -> examCountdown(slot, now).orEmpty()
                     "todo" -> when (slot.optString("timeShape")) {
                         "date" -> slot.optString("day").takeLast(5)
                         "dateTime", "clock" -> dateAndTime(slot.optLong("dueAtUtcMs"), now)
@@ -400,33 +518,36 @@ internal object StudyWidget {
                         if (size.width >= 280 && start.isNotEmpty() && end.isNotEmpty()) "$start–$end" else start
                     }
                 }
-                val location = if (kind == "exam" && !style.optBoolean("showExamVenue", true)) ""
-                    else slot.optString("location")
+                val location = slot.optString("location")
                 row.setTextViewTextSize(R.id.row_name, TypedValue.COMPLEX_UNIT_SP, rowSp)
                 row.setTextViewTextSize(R.id.row_time, TypedValue.COMPLEX_UNIT_SP, detailSp)
                 if (showDetails) {
                     row.setTextViewTextSize(R.id.row_detail, TypedValue.COMPLEX_UNIT_SP, detailSp)
                 }
-                val examDate = if (kind != "exam") "" else {
-                    val start = slot.optLong("startsAtUtcMs")
-                    if (start == 0L) slot.optString("day").takeLast(5) else dateAndTime(start, now)
-                }
-                row.setTextViewText(R.id.row_time, if (showDetails) time else
-                    listOf(time, examDate, location).filter(String::isNotBlank).joinToString(" · "))
+                row.setTextViewText(R.id.row_time, time)
                 if (showDetails) {
-                    val detail = listOf(examDate, location).filter(String::isNotBlank).joinToString(" · ")
+                    val detail = location
                     row.setTextViewText(R.id.row_detail, detail)
-                    row.setTextColor(R.id.row_detail, foreground)
                     row.setViewVisibility(R.id.row_detail,
                         if (detail.isBlank()) android.view.View.GONE else android.view.View.VISIBLE)
                 }
-                val ink = if (style.optBoolean("courseColor") && slot.has("instanceId")) {
-                    val accent = slot.optLong("accent", foreground.toLong()).toInt()
-                    readableInk(accent, bg)
+                val ink = if (style.optBoolean("courseColor") && slot.has("instanceId") && slot.has("accent")) {
+                    val accent = slot.optLong("accent").toInt()
+                    val weight = if (dark) .27f else .18f
+                    fun tone(base: Int, tint: Int) = (base + (tint - base) * weight).roundToInt()
+                    val fill = Color.rgb(
+                        tone(Color.red(bg), Color.red(accent)),
+                        tone(Color.green(bg), Color.green(accent)),
+                        tone(Color.blue(bg), Color.blue(accent)),
+                    )
+                    row.setInt(R.id.widget_row, "setBackgroundColor", (fill and 0x00ffffff) or (alpha shl 24))
+                    row.setViewPadding(R.id.widget_row, dp(4f), 0, dp(4f), 0)
+                    readableInk(foreground, fill)
                 } else foreground
                 row.setTextColor(R.id.row_name,ink)
-                row.setTextColor(R.id.row_time,foreground)
-                row.setTextColor(R.id.row_check,foreground)
+                row.setTextColor(R.id.row_time,ink)
+                row.setTextColor(R.id.row_check,ink)
+                if (showDetails) row.setTextColor(R.id.row_detail, ink)
                 if (!preview) row.setOnClickPendingIntent(R.id.row_name,open(c,id,kind,slot,key))
                 if (kind=="todo" && slot.optBoolean("canToggle") && slot.optInt("revision")>0) {
                     row.setViewVisibility(R.id.row_check,android.view.View.VISIBLE)
@@ -440,7 +561,7 @@ internal object StudyWidget {
                 views.addView(R.id.widget_rows,row)
             }
         }
-        val extra = total - visible
+        val extra = total - counts.sum()
         val label = statusLabel.ifEmpty { if (extra > 0) "另有 $extra 项" else "" }
         views.setTextViewText(R.id.widget_footer, label)
         views.setViewVisibility(R.id.widget_footer, if (label.isEmpty()) View.GONE else View.VISIBLE)
@@ -449,31 +570,6 @@ internal object StudyWidget {
 
     private fun dateAndTime(value: Long, now: Long): String =
         format(value, if (format(value, "yyyy-MM-dd") == format(now, "yyyy-MM-dd")) "HH:mm" else "MM-dd HH:mm")
-
-    // Keep calendar-day and same-day wording aligned with Dart examCountdownAt.
-    private fun examCountdown(slot: JSONObject, now: Long): String? {
-        val start = slot.optLong("startsAtUtcMs")
-        val end = slot.optLong("endsAtUtcMs")
-        if (end != 0L && end <= now) return null
-        if (start != 0L && start <= now && end != 0L) return "进行中"
-        val calendarDay = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply {
-            timeZone = java.util.TimeZone.getTimeZone("UTC")
-            isLenient = false
-        }
-        val examDate = if (start == 0L) slot.optString("day") else format(start, "yyyy-MM-dd")
-        val examDay = runCatching { calendarDay.parse(examDate) }.getOrNull() ?: return null
-        val today = calendarDay.parse(format(now, "yyyy-MM-dd")) ?: return null
-        val days = (examDay.time - today.time) / 86_400_000L
-        if (days < 0) return null
-        if (days > 0) return "$days 天"
-        if (start == 0L) return "今天 · 开始时间未定"
-        if (start <= now) return "今天 · 结束时间未定"
-        val minutes = (start - now + 59_999L) / 60_000L
-        if (minutes < 60) return "$minutes 分钟"
-        val hours = minutes / 60
-        val rest = minutes % 60
-        return if (rest == 0L) "$hours 小时" else "$hours 小时 $rest 分钟"
-    }
 
     private fun format(value: Long, pattern: String) = if (value==0L) "" else
         SimpleDateFormat(pattern,Locale.getDefault()).format(Date(value))
