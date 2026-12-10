@@ -108,9 +108,15 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
     }
     if (widget.widgetsEnabled && (Platform.isAndroid || Platform.isWindows)) {
       _educationUpdates = ref.read(educationUpdateRuntimeProvider);
-      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        _educationUpdates?.setForeground(true);
-        _runEducationOnResume();
+      final state = WidgetsBinding.instance.lifecycleState;
+      final resident = _isWindowsResident(state);
+      if (resident) _visible = false;
+      if (state == AppLifecycleState.resumed || resident) {
+        _educationUpdates?.setForeground(
+          !resident,
+          backgroundAllowed: resident,
+        );
+        _runEducationOnActivation();
       }
     }
     _sync.watchNetwork();
@@ -122,18 +128,22 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
         final visible =
             state == AppLifecycleState.resumed ||
             state == AppLifecycleState.inactive;
-        if (!visible) _minuteTimer?.cancel();
+        final resident = _isWindowsResident(state);
+        if (!visible && !resident) _minuteTimer?.cancel();
         _sync.setForeground(visible);
         _educationUpdates?.setForeground(
           state == AppLifecycleState.resumed || Platform.isWindows && visible,
           transient: state == AppLifecycleState.inactive,
+          backgroundAllowed: resident,
         );
         if (state == AppLifecycleState.resumed) {
           unawaited(_sync.open());
           _widgets?.kick();
           _reminders?.kick();
           _windowsReminders?.kick();
-          _runEducationOnResume();
+          _runEducationOnActivation();
+        } else if (resident && _educationStartupPending) {
+          _runEducationOnActivation();
         }
         if (visible != _visible || state == AppLifecycleState.resumed) {
           setState(() {
@@ -141,9 +151,10 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
           });
           if (visible) {
             _now.value = widget.clock();
-            _scheduleTick();
           }
+          if (visible || resident) _scheduleTick();
         }
+        if (resident && _minuteTimer?.isActive != true) _scheduleTick();
       },
       onExitRequested: () async {
         await _shutdown();
@@ -152,7 +163,12 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
     );
   }
 
-  void _runEducationOnResume() {
+  bool _isWindowsResident(AppLifecycleState? state) =>
+      Platform.isWindows &&
+      _educationUpdates != null &&
+      state == AppLifecycleState.hidden;
+
+  void _runEducationOnActivation() {
     final runtime = _educationUpdates;
     if (runtime == null) return;
     final startup = _educationStartupPending;
@@ -177,8 +193,9 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
     _minuteTimer = Timer(
       Duration(milliseconds: 60000 - now.millisecondsSinceEpoch % 60000),
       () {
-        _now.value = widget.clock();
-        unawaited(_educationUpdates?.run(_now.value));
+        final now = widget.clock();
+        if (_visible) _now.value = now;
+        unawaited(_educationUpdates?.run(now));
         _scheduleTick();
       },
     );

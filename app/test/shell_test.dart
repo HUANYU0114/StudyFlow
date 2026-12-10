@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:flutter/cupertino.dart' show CupertinoPicker;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
@@ -5,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyflow/app/education_update_runtime.dart';
 import 'package:studyflow/app/providers.dart';
 import 'package:studyflow/app/studyflow_app.dart';
 import 'package:studyflow/data/academic_repository.dart';
@@ -31,6 +34,33 @@ class MemoryAppearance implements AppearanceRepository {
 
   @override
   Future<void> save(Appearance appearance) async => stored = appearance;
+}
+
+class _EducationSpy extends EducationUpdateRuntime {
+  _EducationSpy(super.database) : super(changed: () {});
+
+  bool resident = false;
+  final ticks = <(DateTime, bool)>[];
+
+  @override
+  void setForeground(
+    bool value, {
+    bool transient = false,
+    bool backgroundAllowed = false,
+  }) {
+    resident = backgroundAllowed;
+  }
+
+  @override
+  Future<List<String>> run(
+    DateTime now, {
+    bool immediate = false,
+    bool startup = false,
+    bool resume = false,
+  }) async {
+    ticks.add((now, resident));
+    return const [];
+  }
 }
 
 Future<MemoryAppearance> start(
@@ -103,6 +133,48 @@ Future<void> deleteItem(WidgetTester tester, String title) async {
 }
 
 void main() {
+  testWidgets('Windows tray hiding retains the education timer', (
+    tester,
+  ) async {
+    final database = StudyFlowDatabase(
+      DatabaseConnection(
+        NativeDatabase.memory(),
+        closeStreamsSynchronously: true,
+      ),
+    );
+    addTearDown(database.close);
+    final runtime = _EducationSpy(database);
+    var now = DateTime(2026, 12, 10, 14);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(database),
+          educationUpdateRuntimeProvider.overrideWithValue(runtime),
+        ],
+        child: StudyFlowApp(widgetsEnabled: true, clock: () => now),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(runtime.ticks, [(now, false)]);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    now = now.add(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    expect(runtime.ticks.last, (now, true));
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+    await tester.pump();
+    final callCount = runtime.ticks.length;
+    await tester.pump(const Duration(minutes: 1));
+    expect(runtime.ticks, hasLength(callCount));
+    await tester.pumpWidget(const SizedBox.shrink());
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }, skip: !Platform.isWindows);
+
   testWidgets(
     'local exam and schedule changes reach week, month and today',
     (tester) async {

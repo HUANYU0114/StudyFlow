@@ -31,7 +31,12 @@ final term = jwxt.TermRef(
 
 class _Boundary extends EducationBoundary {
   @override
-  Future<String> officialLogin() async => 'ready';
+  Future<String> officialLogin() async {
+    officialLogins++;
+    return 'ready';
+  }
+
+  var officialLogins = 0;
   var portalReads = 0;
   var authenticationRequired = false;
   var networkFailure = false;
@@ -169,6 +174,52 @@ class _PausedLogin extends _Boundary {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'resident Windows uses the existing session and reports expiry without signing in',
+    () async {
+      final database = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final boundary = _Boundary();
+      final updates = EducationUpdateRepository(database);
+      var changes = 0;
+      final runtime = EducationUpdateRuntime(
+        database,
+        boundary: boundary,
+        changed: () => changes++,
+      )..setForeground(false, backgroundAllowed: true);
+      await updates.configure(true, 1, datasets: {EducationDataset.exams});
+      await updates.authenticated();
+
+      final report = await runtime.run(now, startup: true);
+      expect(report, contains('Windows 驻留 · 检查现有官方会话'));
+      expect(report.join(), contains('归并完成'));
+      expect(boundary.officialLogins, 0);
+      expect(changes, 1);
+      expect((await updates.read()).lastSuccess, now.millisecondsSinceEpoch);
+      expect(
+        (await DriftLocalItemRepository(
+          database,
+        ).listImportedExams()).single.location,
+        boundary.venue,
+      );
+
+      boundary.authenticationRequired = true;
+      final later = now.add(const Duration(minutes: 35));
+      final expired = await runtime.run(later);
+      expect(expired.join(), contains('学校门户需要重新认证'));
+      expect(boundary.officialLogins, 0);
+      expect(changes, 1);
+      final state = await updates.read();
+      expect(state.lastSuccess, now.millisecondsSinceEpoch);
+      expect(state.failureKind, 'authentication');
+      expect(
+        (await NoticeRepository(
+          database,
+        ).list(later)).map((notice) => notice.title),
+        contains('教务会话需要重新登录'),
+      );
+    },
+  );
   test(
     'catalog-only update remains incomplete and a later schedule repairs it',
     () async {

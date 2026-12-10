@@ -95,9 +95,17 @@ class EducationUpdateRuntime {
   DateTime? _deferredResume;
   Future<List<String>>? _run;
 
-  void setForeground(bool value, {bool transient = false}) {
+  bool _backgroundAllowed = false;
+  bool get _canReadEducation => _foreground || _backgroundAllowed;
+
+  void setForeground(
+    bool value, {
+    bool transient = false,
+    bool backgroundAllowed = false,
+  }) {
     _foreground = value;
-    if (value) {
+    _backgroundAllowed = backgroundAllowed;
+    if (_canReadEducation) {
       _foregroundReady?.complete();
       _foregroundReady = null;
     } else if (!transient && !_officialWindow) {
@@ -131,9 +139,9 @@ class EducationUpdateRuntime {
     bool startup = false,
     bool resume = false,
   }) {
-    if (!_foreground || _manual != 0) {
-      if (resume && _foreground && _manual != 0) _deferredResume = now;
-      return Future.value(['等待应用前台且教务未被手动页面占用。']);
+    if (!_canReadEducation || immediate && !_foreground || _manual != 0) {
+      if (resume && _canReadEducation && _manual != 0) _deferredResume = now;
+      return Future.value(['等待教务可运行且未被手动页面占用。']);
     }
     if (_run case final running?) {
       return _abort?.isCompleted == true
@@ -181,9 +189,9 @@ class EducationUpdateRuntime {
       abort.future.then<T>((_) => throw const _EducationInterrupted()),
     ]).timeout(stageTimeout ?? limit);
 
-    Future<void> foreground() async {
+    Future<void> waitUntilReadable() async {
       if (cancelled()) throw const _EducationInterrupted();
-      if (!_foreground) {
+      if (!_canReadEducation) {
         final resumed = _foregroundReady ??= Completer<void>();
         await wait(resumed.future, const Duration(seconds: 30));
       }
@@ -235,43 +243,49 @@ class EducationUpdateRuntime {
             ? "触发 · 回到前台"
             : "触发 · 周期更新",
       );
-      await publish('authenticating', '已启动 · 官方登录');
-      unawaited(refreshSchedule());
-      await foreground();
-      late final String login;
-      _officialWindow = true;
-      try {
-        login = await wait(
-          _education.officialLogin(),
-          const Duration(minutes: 3),
-        );
-        status.add(
-          login == 'ready' ? '官方登录回调 · 已就绪' : '官方登录回调 · 未完成，请通过官方账号登录。',
-        );
-        if (!_foreground) {
-          await publish('authenticating', '等待应用恢复前台');
-        }
-        await foreground();
-      } on TimeoutException {
-        await _cleanup(_education.cancelOfficialLogin);
-        rethrow;
-      } on _EducationInterrupted {
-        await _cleanup(_education.cancelOfficialLogin);
-        rethrow;
-      } finally {
-        _officialWindow = false;
+      if (_foreground) {
+        await publish('authenticating', '已启动 · 官方登录');
+        unawaited(refreshSchedule());
       }
-      if (login != 'ready') {
-        final failure = EducationPageResult(
-          login == 'restricted' ? 'restricted' : 'login_incomplete',
-          stage: '官方登录',
-        );
-        status.add(failure.message);
-        await updates.observed(failure, now);
-        return status;
+      await waitUntilReadable();
+      if (_foreground) {
+        late final String login;
+        _officialWindow = true;
+        try {
+          login = await wait(
+            _education.officialLogin(),
+            const Duration(minutes: 3),
+          );
+          status.add(
+            login == 'ready' ? '官方登录回调 · 已就绪' : '官方登录回调 · 未完成，请通过官方账号登录。',
+          );
+          if (!_canReadEducation) {
+            await publish('authenticating', '等待应用恢复前台');
+          }
+          await waitUntilReadable();
+        } on TimeoutException {
+          await _cleanup(_education.cancelOfficialLogin);
+          rethrow;
+        } on _EducationInterrupted {
+          await _cleanup(_education.cancelOfficialLogin);
+          rethrow;
+        } finally {
+          _officialWindow = false;
+        }
+        if (login != 'ready') {
+          final failure = EducationPageResult(
+            login == 'restricted' ? 'restricted' : 'login_incomplete',
+            stage: '官方登录',
+          );
+          status.add(failure.message);
+          await updates.observed(failure, now);
+          return status;
+        }
+      } else {
+        status.add('Windows 驻留 · 检查现有官方会话');
       }
       await publish('refreshing', '刷新教务连接 · 已开始');
-      await foreground();
+      await waitUntilReadable();
       final selected = await updates.scopes();
       final termCatalog = await wait(
         _education.readTerms(
@@ -317,7 +331,7 @@ class EducationUpdateRuntime {
         if (cancelled()) return [...status, '已停止本次更新。'];
         if (term == null && kind != EducationDataset.grades) continue;
         await publish('collecting', '数据采集 · ${kind.label}');
-        await foreground();
+        await waitUntilReadable();
         final result = await wait(
           kind == EducationDataset.grades
               ? _education.collectGrades(
@@ -355,7 +369,7 @@ class EducationUpdateRuntime {
             .map((kind) => '${kind.label} · 未执行'),
       );
       await publish('comparing', '数据比对 · 已开始');
-      await foreground();
+      await waitUntilReadable();
       final comparison = Stopwatch()..start();
       void checkCommit() {
         if (cancelled()) throw const _EducationInterrupted();
