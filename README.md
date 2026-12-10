@@ -40,6 +40,8 @@
 
 学业记录默认保存在设备本地 SQLite 数据库。WebDAV 同步为可选功能，连接用户自行配置的服务，并在上传前加密同步内容。登录会话由官方登录页面和应用的浏览器配置管理。AI 录入开启后，选中的输入和附件会发送给用户设置的服务，写入日程前可先核对生成结果。不要在公开 issue 附带凭证、原始数据库、备份、教务网页或未脱敏截图。详见[隐私说明](docs/PRIVACY.md)及[已知限制](docs/LIMITATIONS.md)。
 
+首次配置坚果云、配对手机与电脑或更换设备，请参阅[云同步指南](docs/CLOUD_SYNC_GUIDE.md)。
+
 ## 构建与贡献
 
 从[构建说明](docs/BUILD.md)开始，里面列有 Flutter、Android 和 Windows 桌面抽屉的命令与版本要求。[贡献指南](CONTRIBUTING.md)说明如何提出问题和提交修订。[安全披露](SECURITY.md)说明如何私下报告漏洞。项目代码采用 [MIT 许可证](LICENSE)。名称、图标和其他上游组件的使用范围见[品牌说明](docs/BRAND.md)和[第三方声明](THIRD_PARTY_NOTICES.md)。
