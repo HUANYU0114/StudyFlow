@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>学序双端设计预览</title>
+<style>
+  :root { color-scheme: light; --bg:#f6f4fa; --panel:#fffdff; --ink:#272139; --muted:#635a72; --line:#ded7eb; --accent:#674999; --selected:#eee7f5; --urgent:#a23b48; }
+  :root[data-theme="dark"] { color-scheme:dark; --bg:#191523; --panel:#251e33; --ink:#f0e9fa; --muted:#c0b7cf; --line:#40384f; --accent:#d0b6ff; --selected:#392c50; --urgent:#f6b2b9; }
+  * { box-sizing:border-box; }
+  body { margin:0; color:var(--ink); background:var(--bg); font: 1rem/1.45 system-ui,"Microsoft YaHei",sans-serif; }
+  button { font:inherit; color:inherit; background:var(--panel); padding:.55rem .75rem; min-height:2.5rem; border:1px solid var(--line); border-radius:.75rem; cursor:pointer; }
+  button:hover, button[aria-pressed="true"], button[aria-current="page"] { background:var(--selected); color:var(--accent); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  header, footer { max-width:75rem; margin:auto; padding:1rem; }
+  h1,h2,h3,p { margin:0; }
+  h1 { font-size:1.4rem; }
+  h2 { font-size:1.5rem; line-height:1.2; }
+  h3 { font-size:1rem; }
+  p,small { color:var(--muted); }
+  .controls, .tools { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-top:.75rem; }
+  .preview { max-width:73rem; margin:auto; overflow:hidden; min-height:39rem; border:1px solid var(--line); border-radius:1rem; display:grid; grid-template-columns:11rem minmax(0,1fr); }
+  .preview[data-size="mobile"] { max-width:360px; min-height:36rem; }
+  .preview[data-size="narrow"] { max-width:700px; grid-template-columns:6rem minmax(0,1fr); }
+  .preview[data-size="mobile"], .preview[data-size="widgets"] { display:flex; flex-direction:column; }
+  .preview[data-size="mobile"] nav { order:2; display:flex; flex-flow:row wrap; margin-top:auto; border:0; border-top:1px solid var(--line); }
+  .preview[data-size="widgets"] nav { display:none; }
+  .gallery button { min-height:2.25rem; padding:.35rem .65rem; }
+  nav { padding:.75rem; border-right:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; gap:.25rem; }
+  nav button { border-color:transparent; text-align:start; min-width:0; overflow-wrap:anywhere; }
+  [data-size="mobile"] nav button { text-align:center; flex:1 0 2.85rem; min-height:3rem; padding:.3rem; font-size:.8rem; }
+  .content { padding:1.25rem; min-width:0; }
+  [data-size="mobile"] .content { padding:1rem; }
+  [data-large="true"] .preview { font-size:1.25rem; }
+  [data-large="true"] .preview h2 { font-size:1.875rem; }
+  [data-large="true"] .preview h3 { font-size:1.25rem; }
+  .pane { display:grid; gap:1rem; margin-top:1rem; }
+  .columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:1rem; }
+  .home-columns { grid-template-columns:minmax(0,1.45fr) minmax(0,1fr); align-items:start; }
+  .home-secondary { display:grid; gap:1rem; }
+  [data-size="mobile"] .columns, [data-size="narrow"] .columns { grid-template-columns:minmax(0,1fr); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:1rem; padding:1rem; min-width:0; }
+  .card h3 + p { margin-top:.25rem; }
+  .priority { background:var(--selected); }
+  .priority strong, .accent { color:var(--accent); }
+  .row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.5rem; padding:.7rem 0; border-bottom:1px solid var(--line); }
+  .row:last-child { padding-bottom:0; border:0; }
+  .row b { overflow-wrap:anywhere; }
+  .row label { display:flex; gap:.55rem; align-items:center; }
+  .row label input { margin:0; inline-size:1.2rem; block-size:1.2rem; accent-color:var(--accent); }
+  .calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); padding-top:.6rem; }
+  .calendar span { min-height:2.35rem; text-align:center; padding:.3rem 0; border-bottom:1px solid var(--line); }
+  .calendar .selected { background:var(--selected); color:var(--accent); font-weight:700; border-radius:.5rem; }
+  .calendar .event { text-decoration:underline; text-underline-offset:.3em; text-decoration-color:var(--accent); }
+  .bar { height:.6rem; width:var(--amount); background:var(--accent); border-radius:1rem; margin:.2rem 0 .6rem; }
+  .widgets { display:flex; flex-wrap:wrap; align-items:flex-start; gap:18px; }
+  .widgets > section { min-width:0; max-width:100%; }
+  .widget { width:301px; max-width:100%; background:var(--panel); border-radius:22px; padding:10px 12px; border:1px solid var(--line); display:flex; flex-direction:column; gap:6px; }
+  .widget.compact { min-height:136px; }
+  .widget.detailed { min-height:219px; }
+  .widget .row { padding:0; line-height:1.2; }
+  .widget .priority { padding:6px 8px; border-radius:12px; }
+  .widget .extra { margin-top:auto; padding-top:6px; border-top:1px solid var(--line); }
+  .time { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  @media(max-width:670px) {
+    .preview[data-size="desktop"] { grid-template-columns:5.5rem minmax(0,1fr); }
+    .home-columns { grid-template-columns:minmax(0,1fr); }
+    .content, nav { padding:.75rem; }
+  }
+  @media(prefers-reduced-motion:reduce) { *, *::before, *::after { scroll-behavior:auto !important; } }
+</style>
+<header>
+  <h1>学序双端设计预览</h1>
+  <p>用虚构数据预览。页面切换、主题和大字模式仅在本文件内生效。</p>
+  <div class="controls" aria-label="预览模式">
+    <button data-size="desktop" aria-pressed="true">Windows</button><button data-size="narrow" aria-pressed="false">窄窗</button>
+    <button data-size="mobile" aria-pressed="false">Android</button><button data-size="widgets" aria-pressed="false">Android 桌面组件</button>
+    <button id="theme" aria-pressed="false">深色</button><button id="scale" aria-pressed="false">大字</button>
+  </div>
+  <div class="tools gallery" aria-label="页面预览选择"></div>
+</header>
+<main class="preview" data-size="desktop">
+  <nav aria-label="预览页面"></nav>
+  <section class="content" aria-labelledby="page-title"></section>
+</main>
+<footer><p>桌面组件倒计时在预览中模拟跨零状态。Windows 桌面抽屉沿用现有设计。</p></footer>
+<script>
+  const preview = document.querySelector('.preview');
+  const nav = preview.querySelector('nav');
+  const gallery = document.querySelector('.gallery');
+  const content = preview.querySelector('.content');
+  const row = (title, detail='', value='') => `<div class="row"><div><b>${title}</b><br><small>${detail}</small></div><small>${value}</small></div>`;
+  const check = (title, date) => `<div class="row"><label><input type="checkbox"><b>${title}</b></label><small>${date}</small></div>`;
+  const card = (title, body, cls='') => `<section class="card ${cls}"><h3>${title}</h3>${body}</section>`;
+  const columns = (...children) => `<div class="columns">${children.join('')}</div>`;
+  const pages = {
+    '今日': () => {
+      const timeline = card('当日时间轴', row('信号与系统','教学楼 203','08:30') + row('整理实验笔记','待办','17:00'));
+      const exam = card('考试倒计时', row('数字电路期末','今天 19:00 · 教学楼 201','剩余 38 分'), 'priority');
+      const todo = card('待办事项', check('带计算器','今天') + check('整理实验笔记','明天'));
+      const mobile = preview.dataset.size === 'mobile';
+      return `<div class="columns home-columns">${mobile ? exam + timeline + todo : timeline + `<div class="home-secondary">${exam}${todo}</div>`}</div>`;
+    },
+    '日历': () => {
+      const weekdays = ['一','二','三','四','五','六','日'].map(day => `<span>${day}</span>`).join('');
+      const dates = Array.from({length:35}, (_, index) => {
+        const day = index === 0 ? 30 : ((index - 1) % 31) + 1;
+        return `<span class="${index === 10 ? 'selected event' : index === 12 ? 'event' : ''}">${day}</span>`;
+      }).join('');
+      return columns(card('2026 年 12 月', `<div class="calendar">${weekdays}${dates}</div>`),
+        card('12 月 10 日 · 周四', row('信号与系统','教学楼 203','08:30') + row('数字电路期末','教学楼 201','19:00')));
+    },
+    '课程': () => columns(card('本学期', row('信号与系统','教学楼 203','3 学分') + row('数字电路','教学楼 201','3 学分')),
+      card('信号与系统', row('下一节','教学楼 203','明天 08:30') + row('排课','第 1–16 周','周五'))),
+    '考试': () => columns(card('数字电路期末', row('开考时间','12 月 10 日 19:00','剩余 38 分') + row('考场','教学楼 201'), 'priority'),
+      card('之后的考试', row('信号与系统期末','教学楼 301','12 月 18 日'))),
+    '待办': () => columns(card('今天', check('带计算器','18:40') + check('整理实验笔记','21:00')), card('未来七天', check('提交电路实验报告','周一'))),
+    '设置': () => columns(card('外观与使用', row('外观与个性化','主题、字号与动画') + row('课表与日历','课表样式、显示范围')),
+      card('连接与设备', row('教务接入','连接、导入与更新') + row('桌面组件','桌面抽屉或小组件') + row('云同步','空间、设备、冲突与恢复'))),
+    '学业分析': () => columns(card('学期趋势', row('本学期 GPA','2 个学期参与计算','3.62') + row('较上一学期','3.48 → 3.62','+0.14')),
+      card('成绩分布', [
+        ['60–69', 1], ['70–79', 3], ['80–89', 8], ['90–100', 6],
+      ].map(([label,count]) => `<div>${label} · ${count} 门<div class="bar" style="--amount:${count * 12.5}%" aria-hidden="true"></div></div>`).join('')))
+  };
+  function widgets() {
+    const exam = `<section class="priority"><div class="row"><div><b>数字电路期末</b><br><small>19:00 · 教学楼 201</small></div><strong class="time" data-count>剩余 00:03</strong></div></section>`;
+    const widget = (size, body) => `<section><p>${size === 'compact' ? '4×2 · 约 301 × 136 dp' : '4×4 · 约 301 × 219 dp'}</p><div class="widget ${size}"><div class="row"><b class="accent">学序</b><small>12 月 10 日</small></div>${exam}${body}</div></section>`;
+    const nextTask = '<div class="row"><b>待办 · 带计算器</b><small>今天</small></div>';
+    return `<div class="widgets">${widget('compact',nextTask)}${widget('detailed',nextTask + row('整理实验笔记','','明天') + '<small class="extra">下一节 · 信号与系统 · 明天 08:30</small>')}</div><div class="tools"><button id="countdown">模拟倒计时到零</button></div>`;
+  }
+  let page = '今日', running;
+  function render() {
+    clearInterval(running);
+    const isWidget = preview.dataset.size === 'widgets';
+    const group = {'课程':'学业', '学业分析':'学业', '考试':'今日'}[page] || page;
+    nav.innerHTML = ['今日','日历','待办','学业','设置'].map(label =>
+      `<button type="button" data-page="${label === '学业' ? '学业分析' : label}" ${group === label ? 'aria-current="page"' : ''}>${label}</button>`).join('');
+    gallery.hidden = isWidget;
+    gallery.innerHTML = isWidget ? '' : Object.keys(pages).map(label =>
+      `<button type="button" data-page="${label}" aria-pressed="${page === label}">${label}</button>`).join('');
+    content.innerHTML = `<h2 id="page-title">${isWidget ? 'Android 桌面组件' : page}</h2><div class="pane">${isWidget ? widgets() : pages[page]()}</div>`;
+  }
+  for (const menu of [nav, gallery]) {
+    menu.addEventListener('click', event => {
+      if (!event.target.dataset.page) return;
+      page = event.target.dataset.page;
+      render();
+      (menu.querySelector('[aria-current]') || menu.querySelector('[aria-pressed="true"]'))?.focus();
+    });
+  }
+  document.querySelector('.controls').addEventListener('click', event => {
+    const button = event.target;
+    if (button.matches('button[data-size]')) {
+      document.querySelectorAll('button[data-size]').forEach(item => item.setAttribute('aria-pressed', item === button));
+      preview.dataset.size = button.dataset.size;
+      render();
+    } else if (button.id === 'theme' || button.id === 'scale') {
+      const enabled = button.getAttribute('aria-pressed') === 'false';
+      button.setAttribute('aria-pressed', enabled);
+      if (button.id === 'theme') document.documentElement.dataset.theme = enabled ? 'dark' : 'light';
+      else document.body.dataset.large = String(enabled);
+    }
+  });
+  content.addEventListener('click', event => {
+    if (event.target.id !== 'countdown') return;
+    clearInterval(running);
+    let remaining = 3;
+    function tick() {
+      document.querySelectorAll('[data-count]').forEach(element => {
+        element.textContent = remaining ? `剩余 00:0${remaining}` : '考试已开始';
+      });
+      if (remaining === 0) clearInterval(running);
+      remaining--;
+    }
+    tick();
+    running = setInterval(tick, 1000);
+  });
+  render();
+</script>
+</html>
