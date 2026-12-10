@@ -71,7 +71,7 @@ class CloudSyncStatus extends StatelessWidget {
       final recent = last == null
           ? '暂无记录'
           : '${MaterialLocalizations.of(context).formatCompactDate(last)} '
-                '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(last))}';
+                '${TimeOfDay.fromDateTime(last).format(context)}';
       final devices = runtime.control?.members;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,

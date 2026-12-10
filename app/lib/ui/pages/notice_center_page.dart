@@ -161,7 +161,7 @@ class _NoticeCenterState extends State<NoticeCenterPage> {
                                         ),
                                       ),
                                 subtitle: Text(
-                                  '${notice.kind.label} · ${locale.formatShortDate(moment)} ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(moment))}',
+                                  '${notice.kind.label} · ${locale.formatShortDate(moment)} ${TimeOfDay.fromDateTime(moment).format(context)}',
                                 ),
                                 trailing: !notice.read
                                     ? IconButton(

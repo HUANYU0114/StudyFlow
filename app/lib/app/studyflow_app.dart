@@ -291,6 +291,7 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
               );
         return MediaQuery(
           data: media.copyWith(
+            alwaysUse24HourFormat: true,
             disableAnimations:
                 media.disableAnimations || !appearance.motion || !_visible,
           ),
@@ -430,6 +431,7 @@ class _AppScaffoldState extends State<_AppScaffold> {
             TimeOfDay.fromDateTime(
               DateTime.fromMillisecondsSinceEpoch(milliseconds),
             ),
+            alwaysUse24HourFormat: true,
           );
           return AlertDialog(
             title: Text(item.title),

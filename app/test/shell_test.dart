@@ -133,6 +133,18 @@ Future<void> deleteItem(WidgetTester tester, String title) async {
 }
 
 void main() {
+  testWidgets('uses a 24-hour clock even when the device prefers 12 hours', (
+    tester,
+  ) async {
+    tester.platformDispatcher.alwaysUse24HourFormatTestValue = false;
+    addTearDown(tester.platformDispatcher.clearAlwaysUse24HourTestValue);
+    await start(tester, const Size(360, 792));
+
+    final context = tester.element(control('quick-add').first);
+    expect(MediaQuery.alwaysUse24HourFormatOf(context), isTrue);
+    expect(const TimeOfDay(hour: 17, minute: 6).format(context), '17:06');
+  });
+
   testWidgets('Windows tray hiding retains the education timer', (
     tester,
   ) async {

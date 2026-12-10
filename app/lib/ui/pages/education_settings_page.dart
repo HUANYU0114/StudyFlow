@@ -141,7 +141,7 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
     if (epoch == null) return '暂无记录';
     final locale = MaterialLocalizations.of(context);
     final date = DateTime.fromMillisecondsSinceEpoch(epoch);
-    final time = locale.formatTimeOfDay(TimeOfDay.fromDateTime(date));
+    final time = TimeOfDay.fromDateTime(date).format(context);
     return '${locale.formatShortDate(date)} $time';
   }
 

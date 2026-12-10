@@ -94,9 +94,9 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
   String _diagnosticTime(String key) {
     final value = _status[key];
     return value is int && value > 0
-        ? MaterialLocalizations.of(context).formatTimeOfDay(
-            TimeOfDay.fromDateTime(DateTime.fromMillisecondsSinceEpoch(value)),
-          )
+        ? TimeOfDay.fromDateTime(
+            DateTime.fromMillisecondsSinceEpoch(value),
+          ).format(context)
         : '暂无';
   }
 
@@ -761,9 +761,7 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
                 itemCount: entries.length,
                 itemBuilder: (context, index) {
                   final entry = entries[index];
-                  final time = locale.formatTimeOfDay(
-                    TimeOfDay.fromDateTime(entry.at),
-                  );
+                  final time = TimeOfDay.fromDateTime(entry.at).format(context);
                   return ListTile(
                     title: Text(entry.title),
                     subtitle: Text(
