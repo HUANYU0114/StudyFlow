@@ -126,8 +126,8 @@ void main() {
       expect(find.text('考试详情'), findsNothing);
       expect(find.text('历史事项'), findsNothing);
       final headers = [
-        'exam',
         'agenda',
+        'exam',
         'todo',
       ].map((name) => control('today-$name-header')).toList();
       expect(

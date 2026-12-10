@@ -881,6 +881,8 @@ class _ItemEditorState extends ConsumerState<_ItemEditor> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const EditorSectionTitle('基本信息'),
+            if (widget.kind == ItemKind.exam)
+              const SizedBox(height: FlowMetrics.editorSectionTop),
             TextFormField(
               key: const ValueKey('item-title'),
               controller: _title,
@@ -909,6 +911,7 @@ class _ItemEditorState extends ConsumerState<_ItemEditor> {
               _scheduleRow(start: true),
               _scheduleRow(start: false),
             ] else ...[
+              const SizedBox(height: FlowMetrics.editorFieldGap),
               _dateField('考试日期', _date, (value) {
                 _date = value;
                 if (_endDate?.isBefore(value!) ?? false) _endDate = null;

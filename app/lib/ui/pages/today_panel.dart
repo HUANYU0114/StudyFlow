@@ -87,12 +87,7 @@ class _TodayPanelState extends State<TodayPanel> {
     );
     return GlassSurface(
       glass: false,
-      background: widget.id == 'exam'
-          ? Color.alphaBlend(
-              context.flow.urgent.withValues(alpha: .08),
-              context.flow.panel,
-            )
-          : null,
+      background: widget.id == 'exam' ? context.flow.examSurface : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

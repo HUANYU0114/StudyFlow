@@ -308,6 +308,7 @@ DayLayout layoutDay(
   required double k,
   required double textScale,
   required String Function(String id) titleOf,
+  bool collapseMultiway = false,
   bool Function(String title, double width, double height, DayBlockMode mode)?
   fitsTitle,
 }) {
@@ -329,6 +330,7 @@ DayLayout layoutDay(
       textScale: textScale,
     );
     final unreadable =
+        (collapseMultiway && lanes >= 3) ||
         mode == DayBlockMode.stack ||
         mode == DayBlockMode.chip ||
         (lanes == 2 &&

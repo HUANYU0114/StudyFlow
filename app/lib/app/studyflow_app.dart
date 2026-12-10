@@ -590,12 +590,6 @@ class _AppScaffoldState extends State<_AppScaffold> {
         builder: (items) => TodayPage(
           glass: glass,
           onOpen: _navigate,
-          onOpenNotices: _openNoticeCenter,
-          onAiImport: () => _showQuickAction(QuickAction.ai),
-          addItemMenu: QuickAddMenu(
-            onSelect: _showQuickAction,
-            asListTile: true,
-          ),
           today: widget.now,
           clock: widget.clock,
           items: items,
@@ -866,11 +860,13 @@ class _TodayHeading extends ConsumerWidget {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              if (week != null)
-                Text(
-                  '第 $week 周',
-                  style: Theme.of(context).textTheme.labelSmall,
-                ),
+              Text(
+                [
+                  '星期${'一二三四五六日'[now.weekday - 1]}',
+                  if (week != null) '第 $week 周',
+                ].join(' · '),
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
             ],
           ),
         ),

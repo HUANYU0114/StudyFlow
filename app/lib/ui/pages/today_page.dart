@@ -27,9 +27,6 @@ class TodayPage extends ConsumerStatefulWidget {
     required this.today,
     required this.items,
     required this.clock,
-    this.onOpenNotices,
-    this.onAiImport,
-    this.addItemMenu,
   });
 
   final bool glass;
@@ -37,8 +34,6 @@ class TodayPage extends ConsumerStatefulWidget {
   final DateTime today;
   final List<LocalItem> items;
   final DateTime Function() clock;
-  final VoidCallback? onOpenNotices, onAiImport;
-  final Widget? addItemMenu;
 
   @override
   ConsumerState<TodayPage> createState() => _TodayPageState();
@@ -328,37 +323,11 @@ class _TodayPageState extends ConsumerState<TodayPage> {
                     ],
                   )
                 else ...[
-                  examPanel,
-                  const SizedBox(height: FlowMetrics.field),
                   agendaPanel,
                   const SizedBox(height: FlowMetrics.field),
-                  todoPanel,
-                ],
-                if (wide &&
-                    widget.onOpenNotices != null &&
-                    widget.onAiImport != null &&
-                    widget.addItemMenu != null) ...[
+                  examPanel,
                   const SizedBox(height: FlowMetrics.field),
-                  GlassSurface(
-                    glass: false,
-                    child: Column(
-                      children: [
-                        ListTile(
-                          title: const Text('通知中心'),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: widget.onOpenNotices,
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          title: const Text('AI录入'),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: widget.onAiImport,
-                        ),
-                        const Divider(height: 1),
-                        widget.addItemMenu!,
-                      ],
-                    ),
-                  ),
+                  todoPanel,
                 ],
               ],
             ),

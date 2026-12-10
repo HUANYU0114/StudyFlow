@@ -659,7 +659,12 @@ void main() {
       }
 
       await tap(find.byKey(const ValueKey('nav-calendar')));
-      expect(find.byTooltip('回到今天'), findsNothing);
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, '今天'))
+            .onPressed,
+        isNull,
+      );
       await tap(find.byKey(const ValueKey('nav-settings')));
       await tap(find.byKey(const ValueKey('settings-calendar')));
       expect(

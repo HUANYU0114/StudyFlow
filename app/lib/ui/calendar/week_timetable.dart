@@ -562,6 +562,7 @@ class _WeekTimetableState extends State<WeekTimetable> {
       k: _axis.k,
       textScale: scale,
       titleOf: (id) => day.byId[id]!.title,
+      collapseMultiway: true,
       fitsTitle: (title, width, height, mode) {
         final spec = blockModes[mode]!;
         final pad = effectivePadX(spec, scale);
@@ -929,9 +930,9 @@ class _WeekTimetableState extends State<WeekTimetable> {
       _lineHeight(context, lineStyle),
       _lineHeight(context, headingStyle),
     );
-    final heading = '${entries.length} 项冲突';
+    final heading = '${entries.length}项';
     final showHeading =
-        contentHeight >= lineHeight * 2 + 3 &&
+        contentHeight >= lineHeight + 3 &&
         _fits(context, heading, headingStyle, column - 6, lineHeight, 1);
     final showGlyph = !showHeading && contentHeight >= lineHeight + 13;
     final headerHeight = showHeading

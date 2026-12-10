@@ -961,6 +961,17 @@ class _CalendarToolbar extends StatelessWidget {
         ],
       ],
     );
+    final todayAction = Tooltip(
+      message: '回到今天',
+      child: TextButton(
+        onPressed: onToday,
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+        ),
+        child: const Text('今天'),
+      ),
+    );
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -997,6 +1008,7 @@ class _CalendarToolbar extends StatelessWidget {
               const PopupMenuItem(value: 'unplaced', child: Text('未定日期事项')),
           ],
         ),
+        todayAction,
         ?desktopAdd,
       ],
     );
@@ -1012,23 +1024,28 @@ class _CalendarToolbar extends StatelessWidget {
             ),
           ),
           const SizedBox(height: FlowMetrics.compact),
-          Wrap(
-            spacing: FlowMetrics.compact,
-            runSpacing: FlowMetrics.compact,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            alignment: WrapAlignment.spaceBetween,
-            children: [
-              navigation,
-              if (onToday != null)
-                Tooltip(
-                  message: '回到今天',
-                  child: TextButton(
-                    onPressed: onToday,
-                    child: const Text('今天'),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth >=
+                  MediaQuery.textScalerOf(context).scale(625)) {
+                return Row(
+                  children: [
+                    Expanded(child: navigation),
+                    actions,
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  navigation,
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: actions,
                   ),
-                ),
-              actions,
-            ],
+                ],
+              );
+            },
           ),
         ],
       ),

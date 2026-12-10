@@ -321,7 +321,10 @@ void main() {
         textScale: 1,
         titleOf: (id) => id,
         fitsTitle: (_, _, _, _) => true,
+        collapseMultiway: true,
       );
+      expect(layout.stacks, isNotEmpty);
+      expect(layout.stacks.every((stack) => stack.lanes >= 3), isTrue);
       for (final block in layout.blocks) {
         for (var i = 1; i < block.segments.length; i++) {
           final a = block.segments[i - 1];

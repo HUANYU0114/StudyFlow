@@ -6,6 +6,8 @@ abstract final class FlowMetrics {
   static const field = 12.0;
   static const inset = 16.0;
   static const section = 24.0;
+  static const editorFieldGap = inset;
+  static const editorSectionTop = field;
   static const fieldRadius = 12.0;
   static const panelRadius = 16.0;
   static const editorWidth = 648.0;
@@ -60,6 +62,8 @@ class FlowColors {
       dark ? const Color(0xffa0d5c2) : const Color(0xff2a6b57);
   Color get caution => dark ? const Color(0xffefc598) : const Color(0xff84501a);
   Color get urgent => dark ? const Color(0xfff6b2b9) : const Color(0xffa23b48);
+  Color get examSurface =>
+      dark ? const Color(0xff462a38) : const Color(0xfff8eaee);
   Color get shadow => dark ? const Color(0x26000000) : const Color(0x16606caa);
 
   Color _legibleAccent(Color color) {
