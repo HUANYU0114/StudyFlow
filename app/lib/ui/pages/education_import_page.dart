@@ -45,7 +45,9 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
   List<jwxt.TermRef> _terms = const [];
   jwxt.TermRef? _selected;
   EducationDataset? _reading;
-  bool _ready = false;
+  bool _connected = false;
+  bool _termsReady = false;
+  bool get _ready => _connected && _termsReady;
   bool _fetching = false;
   bool _cancelled = false;
   bool _busy = false;
@@ -114,13 +116,18 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
     final previous = _selected?.termId;
     final today = civilDay(DateTime.now());
     final terms = catalog.terms;
-    if (terms.isNotEmpty || catalog.result.available) {
+    final result = catalog.result;
+    final connected =
+        (terms.isNotEmpty || result.available) &&
+        !result.stopsCollection &&
+        !result.networkFailure;
+    if (connected) {
       await _updates.authenticated(
         now: DateTime.now(),
         verifiedOfficialLogin: verifiedOfficialLogin,
       );
     } else {
-      await _updates.observed(catalog.result, DateTime.now());
+      await _updates.observed(result, DateTime.now());
     }
     if (!mounted) return;
     final selected =
@@ -135,7 +142,8 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
         terms.where((term) => term.termId == catalog.selected).firstOrNull ??
         terms.firstOrNull;
     setState(() {
-      _ready = terms.isNotEmpty;
+      _connected = connected;
+      _termsReady = terms.isNotEmpty;
       if (_ready) {
         _terms = terms;
         _selected = selected;
@@ -146,9 +154,11 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
       }
       _status = _ready
           ? null
-          : catalog.result.requiresManualAuthentication
+          : _connected
+          ? '当前未识别到可导入学期，可刷新后重试。'
+          : result.requiresManualAuthentication
           ? '请在学校官方页面登录。'
-          : catalog.result.message;
+          : result.message;
     });
   }
 
@@ -184,7 +194,8 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
       await _updates.signedOut();
       if (mounted) {
         setState(() {
-          _ready = false;
+          _connected = false;
+          _termsReady = false;
           _selected = null;
           _terms = const [];
           _results.clear();
@@ -242,7 +253,7 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
             _examDiagnostics = _examCaptureSummary(data);
           }
           if (data.needsLogin) {
-            _ready = false;
+            _connected = false;
             _status = '教务会话已过期。重新登录后可继续获取。';
           }
         });
@@ -349,7 +360,7 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
     setState(() {
       _results[EducationDataset.grades] = result;
       if (result.needsLogin) {
-        _ready = false;
+        _connected = false;
         _status = '教务会话已过期。请重新登录。';
       }
     });
@@ -824,13 +835,13 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
             padding: const EdgeInsets.all(16),
             children: [
               Text(
-                _ready ? '教务已连接' : '教务未连接',
+                _connected ? '教务已连接' : '教务未连接',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               Wrap(
                 spacing: 8,
                 children: [
-                  if (!_ready)
+                  if (!_connected)
                     FilledButton(
                       onPressed: _busy ? null : _login,
                       child: const Text('官方账号登录'),

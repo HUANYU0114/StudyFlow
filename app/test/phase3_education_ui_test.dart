@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyflow/app/providers.dart';
 import 'package:studyflow/app/studyflow_app.dart';
 import 'package:studyflow/data/academic_repository.dart';
+import 'package:studyflow/data/education_update_state.dart';
 import 'package:studyflow/data/local_database.dart';
 import 'package:studyflow/data/local_repositories.dart';
 import 'package:studyflow/domain/academic.dart';
@@ -58,6 +59,7 @@ void main() {
       addTearDown(db.close);
       const channel = MethodChannel('app.studyflow.mobile/education');
       var signedIn = false;
+      var termsExposed = false;
       var interruptGrades = true;
       var delayNextLoad = false;
       Completer<String>? pendingLoad;
@@ -111,7 +113,9 @@ void main() {
               pendingLoad = Completer<String>();
               return pendingLoad!.future;
             }
-            if (route.endsWith('/grade/sheet/') && interruptGrades) {
+            if (route.endsWith('/grade/sheet/') &&
+                interruptGrades &&
+                termsExposed) {
               signedIn = false;
               interruptGrades = false;
               return 'unauthenticated';
@@ -120,6 +124,7 @@ void main() {
           case 'evalEducation':
             final script = call.arguments as String;
             if (script.endsWith(', "terms", null)')) {
+              if (!termsExposed) return '{"status":"ok"}';
               return jsonEncode({
                 'status': 'ok',
                 'termId': '212',
@@ -250,6 +255,19 @@ void main() {
       expect(find.text('教务未连接'), findsOneWidget);
       await tap(find.text('官方账号登录'));
       expect(calls, contains('authenticate'));
+      expect(find.text('教务已连接'), findsOneWidget);
+      expect(find.text('官方账号登录'), findsNothing);
+      expect(find.text('当前未识别到可导入学期，可刷新后重试。'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '开始导入'))
+            .onPressed,
+        isNull,
+      );
+      final state = await EducationUpdateRepository(db).read();
+      expect(state.authenticatedOnce, isTrue);
+      expect(state.lastConnected, isNotNull);
+      termsExposed = true;
       final refreshStart = routes.length;
       await tap(find.text('刷新登录状态'));
       expect(routes.skip(refreshStart), ['/student/for-std/course-table']);
