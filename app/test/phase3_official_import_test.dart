@@ -100,6 +100,46 @@ void main() {
   Future<void> apply(OfficialImportPreview plan) =>
       service.apply(plan, now: now, activateCurrentTerm: true);
 
+  test(
+    'distinguishes missing, empty, invalid and partial schedule coverage',
+    () async {
+      final initial = await preview(term: semester(), table: schedule([row()]));
+      expect(initial.scheduleCoverage, OfficialScheduleCoverage.ready);
+      await apply(initial);
+      final original = (await academic.read()).of<CoursePattern>().single;
+      final catalog = RawPayload(
+        body:
+            '{"lessons":[{"semester":{"id":212},"nameZh":"合成课程","code":"FIXTURE-1"}]}',
+      );
+      final cases = <(RawPayload?, OfficialScheduleCoverage)>[
+        (null, OfficialScheduleCoverage.missing),
+        (schedule([]), OfficialScheduleCoverage.empty),
+        (
+          const RawPayload(body: '{"activities":{}}'),
+          OfficialScheduleCoverage.invalid,
+        ),
+        (schedule([row(weeks: [])]), OfficialScheduleCoverage.invalid),
+        (
+          schedule([row(), row(weeks: [], weekday: 2)]),
+          OfficialScheduleCoverage.partial,
+        ),
+      ];
+      for (final (table, expected) in cases) {
+        final proposal = await preview(
+          term: semester(),
+          table: table,
+          catalog: catalog,
+        );
+        expect(proposal.scheduleCoverage, expected);
+        expect(proposal.receivedCourses, 1);
+        await apply(proposal);
+        final retained = (await academic.read()).of<CoursePattern>().single;
+        expect(retained.id, original.id);
+        expect(retained.data.toJson(), original.data.toJson());
+      }
+    },
+  );
+
   const fullExamWithoutFinishedFlag = RawPayload(
     body: '''
 <table id="exams"><tr>

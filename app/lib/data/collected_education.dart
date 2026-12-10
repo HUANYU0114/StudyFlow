@@ -22,11 +22,15 @@ class CollectedEducation {
     final schedule = results[EducationDataset.schedule];
     final structuredSchedule = schedule?.structured;
     final courses = schedule?.records ?? const [];
-    final schedulePayload = schedule?.hasRecords != true
+    final activities = structuredSchedule?['activities'];
+    final verifiedEmpty =
+        schedule?.status == 'empty' && schedule?.body['termScoped'] == true;
+    final schedulePayload = !verifiedEmpty && schedule?.hasRecords != true
         ? null
-        : structuredSchedule?['activities'] is List
+        : structuredSchedule?.containsKey('activities') == true &&
+              (activities is! List || activities.isNotEmpty || courses.isEmpty)
         ? jwxt.RawPayload(body: jsonEncode(structuredSchedule))
-        : courses.isNotEmpty
+        : courses.isNotEmpty || verifiedEmpty
         ? _scheduleData(courses)
         : null;
     final catalogPayload = structuredSchedule?['lessons'] is List

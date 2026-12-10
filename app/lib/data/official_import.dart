@@ -24,6 +24,18 @@ typedef ExamImport = ({
   bool canLink,
 });
 
+enum OfficialScheduleCoverage {
+  missing('未采集到排课，已保留现有课程安排。'),
+  invalid('排课无法通过校验，已保留现有课程安排。'),
+  partial('部分排课无法通过校验，已保留相关的现有安排。'),
+  empty(null),
+  ready(null);
+
+  const OfficialScheduleCoverage(this.problem);
+
+  final String? problem;
+}
+
 class OfficialImportPreview {
   const OfficialImportPreview._({
     required this.term,
@@ -35,6 +47,7 @@ class OfficialImportPreview {
     required this.receivedCourses,
     required this.receivedExams,
     required this.unchangedCourseSources,
+    required this.scheduleCoverage,
     required String state,
     required this.examTermId,
   }) : _state = state;
@@ -49,6 +62,7 @@ class OfficialImportPreview {
   final int receivedCourses;
   final int receivedExams;
   final Set<String> unchangedCourseSources;
+  final OfficialScheduleCoverage scheduleCoverage;
   final String _state;
 
   bool get canImport => courses.isNotEmpty || exams.isNotEmpty;
@@ -80,6 +94,9 @@ class OfficialImportService {
     final unchangedCourseSources = <String>{};
     var receivedCourses = 0;
     var updatedCourses = 0;
+    var scheduleCoverage = timetable == null
+        ? OfficialScheduleCoverage.missing
+        : OfficialScheduleCoverage.invalid;
 
     if (semester != null && (timetable != null || catalog != null)) {
       final parsedTerm = jwxt.parseSemesterDetail(semester);
@@ -112,6 +129,21 @@ class OfficialImportService {
               parsed.report.counters['schedule.activities.rejected'] ?? 0;
           if (rejected > 0) warnings.add('有 $rejected 条排课结构无效，已跳过。');
           schedules.addAll(parsed.value!);
+          final validPatterns = schedules.fold<int>(
+            0,
+            (count, course) => count + _validPatterns(course, term!).length,
+          );
+          final totalPatterns =
+              parsed.report.counters['schedule.patterns'] ?? 0;
+          final activityCount =
+              parsed.report.counters['schedule.activities.total'] ?? 0;
+          scheduleCoverage = activityCount == 0
+              ? OfficialScheduleCoverage.empty
+              : validPatterns == 0
+              ? OfficialScheduleCoverage.invalid
+              : rejected > 0 || validPatterns < totalPatterns
+              ? OfficialScheduleCoverage.partial
+              : OfficialScheduleCoverage.ready;
         }
         if (catalog != null && catalogCourses.isEmpty) {
           warnings.add('未读取到本学期可用的课程资料。');
@@ -219,7 +251,7 @@ class OfficialImportService {
             term,
             previous,
             warnings,
-            partial: partialSchedule,
+            partial: partialSchedule || scheduleCoverage.problem != null,
             catalog: entry,
           );
           if (planned != null) {
@@ -290,6 +322,7 @@ class OfficialImportService {
       receivedCourses: receivedCourses,
       receivedExams: receivedExams,
       unchangedCourseSources: Set.unmodifiable(unchangedCourseSources),
+      scheduleCoverage: scheduleCoverage,
       state: _state(snapshot, oldExams),
     );
   });
@@ -447,6 +480,15 @@ class OfficialImportService {
       record.source == ItemSource.official &&
       record.sourceId?.startsWith(prefix) == true;
 
+  Iterable<jwxt.ParsedPattern> _validPatterns(
+    jwxt.ParsedCourse course,
+    jwxt.TermRef term,
+  ) => course.importablePatterns.where(
+    (pattern) => pattern.weeks.weeks.every(
+      (week) => week >= 1 && week <= term.weekCount,
+    ),
+  );
+
   OfficialCourse? _course(
     AcademicSnapshot snapshot,
     String prefix,
@@ -461,13 +503,7 @@ class OfficialImportService {
         course.rawActivities.isNotEmpty &&
         course.rawActivities.every((row) => row['scheduleSource'] == 'dom');
     final fromStructured = course.rawActivities.isNotEmpty && !fromDom;
-    final availableSlots = course.importablePatterns
-        .where(
-          (p) => p.weeks.weeks.every(
-            (week) => week >= 1 && week <= term.weekCount,
-          ),
-        )
-        .toList();
+    final availableSlots = _validPatterns(course, term).toList();
     if (availableSlots.length != course.patterns.length) {
       warnings.add('有排课缺少明确周次或超出学期，相关旧安排继续保留。');
     }

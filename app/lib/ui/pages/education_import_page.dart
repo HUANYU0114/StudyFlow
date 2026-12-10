@@ -540,7 +540,7 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
     final today = civilDay(now);
     final term = plan.term;
     final canActivate =
-        plan.courses.isNotEmpty &&
+        plan.courses.any((course) => course.patterns.isNotEmpty) &&
         term != null &&
         !today.isBefore(term.startDate) &&
         !today.isAfter(term.endDate);
@@ -554,6 +554,9 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
       'keptEditedIdentity',
     ].fold(0, (count, key) => count + (examMatches[key] ?? 0));
     final reviewNotes = [...plan.warnings, ...notices, ?gradeProblem];
+    final scheduleProblem = timetable != null || catalog != null
+        ? plan.scheduleCoverage.problem
+        : null;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => StatefulBuilder(
@@ -575,6 +578,11 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 8),
                       child: Text('仅导入当前页可识别的记录，历史记录保留。'),
+                    ),
+                  if (scheduleProblem != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(scheduleProblem),
                     ),
                   _ImportSection(
                     label: '课程',

@@ -342,6 +342,10 @@ class EducationUpdateRuntime {
           status.add(session.diagnostic!);
         }
         status.add('${kind.label} · ${result.message}');
+        if (result.scheduleDiagnostic case final String diagnostic
+            when kind == EducationDataset.schedule) {
+          status.add(diagnostic);
+        }
         results[kind] = result;
         if (result.stopsCollection) break;
       }
@@ -400,10 +404,15 @@ class EducationUpdateRuntime {
           '对比 · 收到课程 ${plan.receivedCourses} 条，匹配后无变化 ${plan.unchangedCourseSources.length} 条，待写入 ${plan.courses.length} 条。考试待写入 ${plan.exams.length} 条，成绩待更新 ${gradePlan?.changes.length ?? 0} 组。',
         );
         checkCommit();
+        final scheduleResult = results[EducationDataset.schedule];
+        final scheduleProblem = plan.scheduleCoverage.problem;
+        final scheduleRejected =
+            enabled.contains(EducationDataset.schedule) &&
+            (scheduleResult?.available == true ||
+                scheduleResult?.status == 'partial') &&
+            scheduleProblem != null;
         final rejected = <EducationDataset>{
-          if (results[EducationDataset.schedule]?.status == 'ok' &&
-              plan.receivedCourses == 0)
-            EducationDataset.schedule,
+          if (scheduleRejected) EducationDataset.schedule,
           if (results[EducationDataset.exams]?.status == 'ok' &&
               plan.receivedExams == 0)
             EducationDataset.exams,
@@ -414,7 +423,11 @@ class EducationUpdateRuntime {
             EducationDataset.grades,
         };
         for (final kind in rejected) {
-          status.add('${kind.label} · 校验未完整通过，保留原有记录。');
+          status.add(
+            kind == EducationDataset.schedule
+                ? '${kind.label} · $scheduleProblem'
+                : '${kind.label} · 校验未完整通过，保留原有记录。',
+          );
         }
         final complete =
             rejected.isEmpty &&

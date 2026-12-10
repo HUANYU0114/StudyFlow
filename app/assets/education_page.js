@@ -10,7 +10,7 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
     const validBases = kind === "terms" ? [base, paths.grades] : [base];
     const matched = path => validBases.find(prefix => path === prefix || path.startsWith(prefix + "/"));
     const matches = path => !!matched(path);
-    let gradeTrace, gradeShape, gradeAction;
+    let gradeTrace, gradeShape, gradeAction, scheduleTrace;
     const result = (status, active, detail = {}) => {
         const path = active?.location.pathname;
         const route = path && matched(path);
@@ -20,6 +20,7 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
                 gradeTrace: { ...gradeTrace, action: gradeAction },
                 shape: detail.shape ?? gradeShape
             } : {}),
+            ...(scheduleTrace ? { scheduleTrace } : {}),
             diagnosis: {
                 source: active ? "official_school" : "unrecognized",
                 route: route ? route + (path !== route && path !== route + "/" ? "/:detail" : "") : null,
@@ -82,6 +83,7 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
         : {};
     gradeTrace = response.gradeTrace;
     gradeShape = response.shape;
+    scheduleTrace = response.scheduleTrace;
     const terminalResponse = ["restricted", "unauthenticated", "ok", "empty", "parse_error"]
         .includes(response.status);
     const catalogOnly = kind === "schedule" && response.status === "ok" &&
@@ -231,9 +233,16 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
             return result("term_catalog", active, detail);
         return result("awaiting_data", active, gradeDetail());
     }
+    if (kind === "schedule" && Array.isArray(response.structured?.activities) &&
+        !response.structured.activities.length && !data.records?.length)
+        return result("empty", active, { ...response, termScoped: true });
+    const selectedScope = selection() === termId || data.termId === termId;
+    if (kind === "schedule" && changed && selectedScope && data.status === "empty" &&
+        !current?.closest('[aria-busy=true]'))
+        return result("empty", active, { ...response, termScoped: true });
     if (catalogOnly && (!changed || current?.closest('[aria-busy=true]') ||
         !["ok", "partial"].includes(data.status) ||
-        !(selection() === termId || data.termId === termId)))
+        !selectedScope))
         return result("ok", active, response);
     const examDetail = examDiagnostics && kind === "exams" ? { examTrace: data.examTrace } : {};
     if (!changed || current?.closest('[aria-busy=true]')) return result("awaiting_data", active, examDetail);
@@ -241,7 +250,7 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
         return result(data.status === "unrecognized_page" ? "awaiting_data" : data.status, active, examDetail);
     if (kind === "exams")
         return result(data.status, active, { ...examDetail, records: data.records, termScoped: semesterSelect?.value === termId });
-    const scoped = selection() === termId || data.termId === termId ||
+    const scoped = selectedScope ||
         (kind === "grades" && active.location.pathname.replace(/\/$/, "") === paths.grades + "/semester-index/" + termId);
     if (!scoped) return result("term_unavailable", active);
     const records = kind === "grades"

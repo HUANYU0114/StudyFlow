@@ -59,6 +59,19 @@ class EducationPageResult {
           .whereType<Map<String, dynamic>>()
           .toList();
 
+  String? get scheduleDiagnostic {
+    final trace = body['scheduleTrace'];
+    if (trace is! Map || trace['installed'] != true) return null;
+    String count(String key) {
+      final value = trace[key];
+      return value is int && value >= 0 && value <= 100000 ? '$value' : '未知';
+    }
+
+    final recognized = trace['recognized'] == true ? '已识别' : '未识别';
+    return '课表采集 · 请求 ${count('requests')} 次，响应 ${count('responses')} 次，'
+        '观察器安装前完成 ${count('early')} 次，结构化排课$recognized。';
+  }
+
   String get message => switch (requiresManualAuthentication
       ? 'authentication_required'
       : body['interruption'] ?? status) {

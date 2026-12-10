@@ -68,9 +68,10 @@ internal val educationPageState = """
 """.trimIndent()
 
 private const val gradeEntry = "/student/for-std/grade/sheet/"
+private const val scheduleEntry = "/student/for-std/course-table"
 
 private val entryPaths = setOf(
-    "/student/for-std/course-table", "/student/for-std/exam-arrange",
+    scheduleEntry, "/student/for-std/exam-arrange",
     gradeEntry,
 )
 
@@ -147,12 +148,8 @@ internal class EducationReader(private val activity: Activity) {
             override fun onPageCommitVisible(view: WebView, url: String) {
                 val uri = Uri.parse(url)
                 if (portalStage in 1..2 || !schoolSource(uri)) return
-                if (grades) {
-                    if (!documentStart) gradeObserver("commit_or_finish")?.let {
-                        view.evaluateJavascript(it, null)
-                    }
-                } else {
-                    observer?.let { view.evaluateJavascript(it, null) }
+                if (!documentStart) {
+                    observerScript("commit_or_finish")?.let { view.evaluateJavascript(it, null) }
                 }
             }
 
@@ -182,7 +179,7 @@ internal class EducationReader(private val activity: Activity) {
                         finishLoad("loaded")
                     }
                 }
-                val script = if (grades) gradeObserver("commit_or_finish") else null
+                val script = observerScript("commit_or_finish")
                 if (script != null) {
                     val started = generation
                     view.evaluateJavascript(script) {
@@ -233,6 +230,12 @@ internal class EducationReader(private val activity: Activity) {
         """.trimIndent()
     }
 
+    private fun observerScript(mode: String): String? = when (targetRoute) {
+        gradeEntry -> gradeObserver(mode)
+        scheduleEntry -> observer
+        else -> null
+    }
+
     fun load(route: String?, observe: String?, manualGrades: Boolean, reusePortal: Boolean, result: MethodChannel.Result) {
         if (route !in entryPaths || manualGrades && route != gradeEntry) {
             result.success("wrong_page")
@@ -248,11 +251,12 @@ internal class EducationReader(private val activity: Activity) {
         pending = result
         timer.postDelayed(timeout, if (manual) 170000 else if (reusePortal) 35000 else 20000)
         val web = browser()
-        if (grades && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        val earlyObserver = observerScript("document_start")
+        if (earlyObserver != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             documentStart = runCatching {
                 WebViewCompat.addDocumentStartJavaScript(
                     web,
-                    requireNotNull(gradeObserver("document_start")),
+                    earlyObserver,
                     setOf("https://$educationSchool"),
                 )
             }.isSuccess

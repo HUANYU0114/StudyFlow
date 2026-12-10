@@ -57,7 +57,7 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
             const inspect = (request, finalUrl, status) => {
                 if (!request) return null;
                 const matched = routeFor(finalUrl) === request;
-                if (kind === "grades" && matched) observation.responses++;
+                if (matched) observation.responses++;
                 if ([403, 412, 429].includes(status)) observation.restricted = true;
                 if ([401, 419].includes(status)) observation.expired = true;
                 try {
@@ -269,39 +269,38 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
                 }
                 return opened;
             };
-            if (kind === "grades") {
-                observation.diagnostics = () => ({
-                    installed: true,
-                    mode: window[Symbol.for("StudyFlow.androidGradeInstall")] ?? null,
-                    requests: observation.requests,
-                    responses: observation.responses,
-                    early: window.performance?.getEntriesByType("resource").filter(entry =>
-                        ["fetch", "xmlhttprequest"].includes(entry.initiatorType) &&
-                        entry.responseEnd > 0 && entry.responseEnd <= observation.installedAt &&
-                        routeFor(entry.name)).length ?? 0,
-                    recognized: observation.payload !== null
-                });
-            }
+            observation.diagnostics = () => ({
+                installed: true,
+                mode: kind === "grades" ? window[Symbol.for("StudyFlow.androidGradeInstall")] ?? null : null,
+                requests: observation.requests,
+                responses: observation.responses,
+                early: window.performance?.getEntriesByType("resource").filter(entry =>
+                    ["fetch", "xmlhttprequest"].includes(entry.initiatorType) &&
+                    entry.responseEnd > 0 && entry.responseEnd <= observation.installedAt &&
+                    routeFor(entry.name)).length ?? 0,
+                recognized: observation.payload !== null
+            });
             return observation;
         };
         const observed = getObservation();
         if (observed.termId !== termId || observed.kind !== kind) return { status: "term_unavailable" };
         if (observing) return { status: "observer_ready" };
-        const trace = kind === "grades" ? { gradeTrace: observed.diagnostics() } : {};
+        const trace = kind === "grades" ? { gradeTrace: observed.diagnostics() }
+            : { scheduleTrace: observed.diagnostics() };
         if (observed.restricted) return { status: "restricted", ...trace };
         if (observed.expired) return { status: "unauthenticated", ...trace };
         if (kind === "schedule") {
             const activities = observed.payload?.activities;
             const lessons = observed.lessons;
             if (!activities && !lessons.length)
-                return { status: observed.pending ? "loading" : "awaiting_data" };
+                return { status: observed.pending ? "loading" : "awaiting_data", ...trace };
             const ready = activities?.length && lessons.length;
             if (!ready && Date.now() - observed.receivedAt < 1000)
-                return { status: "loading" };
+                return { status: "loading", ...trace };
             return { status: activities?.length || lessons.length ? "ok" : "empty",
-                structured: { ...(activities?.length ? { activities } : {}), ...(lessons.length ? { lessons } : {}) },
+                structured: { ...(activities ? { activities } : {}), ...(lessons.length ? { lessons } : {}) },
                 semester: observed.semester, count: lessons.length || activities?.length || 0,
-                source: "official_page_response" };
+                source: "official_page_response", ...trace };
         }
         const rows = observed.payload && Object.values(observed.payload.semesterId2studentGrades).flat();
         if (!rows || kind === "grades" && observed.pending)

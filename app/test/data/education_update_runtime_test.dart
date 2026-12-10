@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import '../phase3_official_import_test.dart' show semester;
+import '../phase3_official_import_test.dart' show row, semester;
 
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -39,6 +39,11 @@ class _Boundary extends EducationBoundary {
   var restrictGrades = false;
   var missingTerm = false;
   var gradeReads = 0;
+  EducationPageResult scheduleResult = const EducationPageResult(
+    'empty',
+    stage: '读取',
+    body: {'termScoped': true},
+  );
   String venue = '测试考场 A101';
 
   @override
@@ -87,7 +92,7 @@ class _Boundary extends EducationBoundary {
     EducationReadSession? session,
   }) async {
     if (kind == EducationDataset.schedule) {
-      return const EducationPageResult('empty', stage: '读取');
+      return scheduleResult;
     }
     return EducationPageResult(
       'ok',
@@ -164,6 +169,62 @@ class _PausedLogin extends _Boundary {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'catalog-only update remains incomplete and a later schedule repairs it',
+    () async {
+      final database = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final boundary = _Boundary();
+      final updates = EducationUpdateRepository(database);
+      final academic = AcademicRepository(database);
+      final runtime = EducationUpdateRuntime(
+        database,
+        boundary: boundary,
+        changed: () {},
+      )..setForeground(true);
+      await updates.configure(true, 1, datasets: {EducationDataset.schedule});
+      await updates.authenticated();
+      const lessons = [
+        {
+          'semester': {'id': 19},
+          'nameZh': '合成课程',
+          'code': 'FIXTURE-1',
+        },
+      ];
+      boundary.scheduleResult = const EducationPageResult(
+        'ok',
+        stage: '读取',
+        body: {
+          'structured': {'lessons': lessons},
+        },
+      );
+
+      final first = await runtime.run(now, immediate: true);
+      expect(first, contains('课表 · 未采集到排课，已保留现有课程安排。'));
+      expect(first.join(), contains('仅归并已通过校验的数据'));
+      expect((await updates.read()).lastSuccess, isNull);
+      final catalogCourse = (await academic.read()).of<CourseDetails>().single;
+      expect((await academic.read()).of<CoursePattern>(), isEmpty);
+
+      boundary.scheduleResult = EducationPageResult(
+        'ok',
+        stage: '读取',
+        body: {
+          'structured': {
+            'lessons': lessons,
+            'activities': [row()],
+          },
+        },
+      );
+      final later = now.add(const Duration(minutes: 2));
+      final recovered = await runtime.run(later, immediate: true);
+      expect(recovered.join(), contains('归并完成'));
+      expect((await updates.read()).lastSuccess, later.millisecondsSinceEpoch);
+      final snapshot = await academic.read();
+      expect(snapshot.of<CourseDetails>().single.id, catalogCourse.id);
+      expect(snapshot.of<CoursePattern>().single.parentId, catalogCourse.id);
+    },
+  );
   test(
     'unknown timetable term does not block history grades or mutate repeated data',
     () async {
