@@ -263,15 +263,40 @@ internal object StudyWidget {
         }
     }
 
-    private fun readableInk(preferred: Int, background: Int): Int {
-        fun luminance(color: Int): Double {
-            fun channel(value: Int): Double {
-                val linear = value / 255.0
-                return if (linear <= .04045) linear / 12.92 else ((linear + .055) / 1.055).pow(2.4)
-            }
-            return .2126 * channel(Color.red(color)) + .7152 * channel(Color.green(color)) +
-                .0722 * channel(Color.blue(color))
+    private fun luminance(color: Int): Double {
+        fun channel(value: Int): Double {
+            val linear = value / 255.0
+            return if (linear <= .04045) linear / 12.92 else ((linear + .055) / 1.055).pow(2.4)
         }
+        return .2126 * channel(Color.red(color)) + .7152 * channel(Color.green(color)) +
+            .0722 * channel(Color.blue(color))
+    }
+
+    private fun contrast(first: Double, second: Double): Double =
+        (maxOf(first, second) + .05) / (minOf(first, second) + .05)
+
+    private fun mixColor(base: Int, tint: Int, weight: Float): Int {
+        fun tone(start: Int, end: Int) = (start + (end - start) * weight).roundToInt()
+        return Color.rgb(
+            tone(Color.red(base), Color.red(tint)),
+            tone(Color.green(base), Color.green(tint)),
+            tone(Color.blue(base), Color.blue(tint)),
+        )
+    }
+
+    private fun courseSurface(background: Int, accent: Int): Int {
+        val base = luminance(background)
+        val tinted = mixColor(background, accent, .46f)
+        if (contrast(base, luminance(tinted)) >= 1.28) return tinted
+        val shade = if (base >= .32) Color.BLACK else Color.WHITE
+        for (step in 1..8) {
+            val candidate = mixColor(tinted, shade, step * .04f)
+            if (contrast(base, luminance(candidate)) >= 1.28) return candidate
+        }
+        return mixColor(tinted, shade, .32f)
+    }
+
+    private fun readableInk(preferred: Int, background: Int): Int {
         val base = luminance(background) + .05
         val ink = luminance(preferred) + .05
         if (maxOf(base, ink) / minOf(base, ink) >= 4.5) return preferred or 0xff000000.toInt()
@@ -542,15 +567,9 @@ internal object StudyWidget {
                     row.setViewVisibility(R.id.row_detail,
                         if (detail.isBlank()) android.view.View.GONE else android.view.View.VISIBLE)
                 }
-                val ink = if (style.optBoolean("courseColor") && slot.has("instanceId") && slot.has("accent")) {
+                val ink = if (style.optBoolean("courseColor", true) && slot.has("instanceId") && slot.has("accent")) {
                     val accent = slot.optLong("accent").toInt()
-                    val weight = if (dark) .27f else .18f
-                    fun tone(base: Int, tint: Int) = (base + (tint - base) * weight).roundToInt()
-                    val fill = Color.rgb(
-                        tone(Color.red(bg), Color.red(accent)),
-                        tone(Color.green(bg), Color.green(accent)),
-                        tone(Color.blue(bg), Color.blue(accent)),
-                    )
+                    val fill = courseSurface(bg, accent)
                     row.setInt(R.id.widget_row, "setBackgroundColor", (fill and 0x00ffffff) or (alpha shl 24))
                     row.setViewPadding(R.id.widget_row, dp(4f), 0, dp(4f), 0)
                     readableInk(foreground, fill)
@@ -713,7 +732,7 @@ class StudyWidgetSettings : Activity() {
         toggle("显示待办", "show-todo", true)
         toggle("显示考场", "showExamVenue", true)
         toggle("自动文字对比", "autoContrast", true)
-        toggle("使用课程颜色", "courseColor", false)
+        toggle("使用课程颜色", "courseColor", true)
         val bg = colorField("背景颜色（留空使用主题）", "background")
         val ink = colorField("文字颜色（留空使用主题）", "ink")
         fun applyColors(): Boolean {

@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'academic.dart';
 import 'academic_projection.dart';
 import 'demo_identity.dart';
+import 'item_colors.dart';
 import 'item_timing.dart';
 import 'local_item.dart';
 
@@ -445,7 +446,10 @@ class WidgetProjection {
           location:
               entry.local?.item.displayLocation ??
               entry.lesson?.displayLocation,
-          accent: entry.local?.item.color ?? entry.lesson?.color,
+          accent: switch (entry.lesson) {
+            final lesson? => lesson.color ?? stableItemColor(lesson.courseId),
+            null => entry.local?.item.color,
+          },
           timeShape: _scheduleShape(entry),
           trailing: running ? SlotTrailing.inProgress : SlotTrailing.none,
           inProgress: running,

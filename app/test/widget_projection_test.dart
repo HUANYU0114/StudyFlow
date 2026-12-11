@@ -2,6 +2,7 @@
 import 'dart:convert';
 
 import 'package:studyflow/domain/item_timing.dart';
+import 'package:studyflow/domain/item_colors.dart';
 import 'package:studyflow/domain/local_item.dart';
 import 'fixtures/widget_projection_fixture.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,6 +87,20 @@ void main() {
 
     expect(_fail, 0);
     expect(_pass, 72);
+  });
+
+  test('course widget entries project saved and automatic colors', () {
+    final feed = WidgetProjection.buildFeed(
+      items: defaultItems(),
+      now: baseNow,
+      academic: defaultAcademic(),
+    );
+    final courses = {for (final slot in feed.schedules) slot.itemId: slot};
+    expect(courses['c-algebra']?.accent, 0xFF4C6FFF);
+    expect(
+      courses['c-circuit']?.toJson()['accent'],
+      stableItemColor('c-circuit'),
+    );
   });
 }
 
