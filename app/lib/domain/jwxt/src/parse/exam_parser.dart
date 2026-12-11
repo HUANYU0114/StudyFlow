@@ -88,12 +88,29 @@ ParseResult<List<ParsedExam>> parseExamArrangement(RawPayload payload) {
 
   report.setCount('exam.rows.total', rows.length);
   final exams = <ParsedExam>[];
+  var undecodable = 0;
   for (var index = 0; index < rows.length; index++) {
-    final exam = _parseRow(rows[index], index, report);
-    if (exam != null) exams.add(exam);
+    final row = rows[index];
+    final cells = row.querySelectorAll('td');
+    if (cells.length == 1 &&
+        _emptyExamNotice.hasMatch(cells.single.text.trim())) {
+      continue;
+    }
+    final exam = _parseRow(row, index, report);
+    if (exam == null) {
+      undecodable++;
+    } else {
+      exams.add(exam);
+    }
   }
   report.setCount('exam.rows.accepted', exams.length);
-  report.count('exam.rows.rejected', rows.length - exams.length);
+  report.count('exam.rows.rejected', undecodable);
+  if (undecodable > 0 && exams.isEmpty) {
+    return ParseResult<List<ParsedExam>>.failure(
+      SourceStatus.malformed,
+      report,
+    );
+  }
 
   exams.sort((a, b) {
     final byDate = a.date.compareTo(b.date);
@@ -109,6 +126,11 @@ ParseResult<List<ParsedExam>> parseExamArrangement(RawPayload payload) {
     value: List<ParsedExam>.unmodifiable(exams),
   );
 }
+
+final _emptyExamNotice = RegExp(
+  r'^(?:暂无["“「『]?未结束["”」』]?的考试安排|(?:当前学期)?(?:暂无|无|没有)(?:考试(?:安排)?(?:数据|信息|记录)?|数据|记录)|查询结果为空|No (?:data|records)(?: available)?)[。！!]?$',
+  caseSensitive: false,
+);
 
 ParsedExam? _parseRow(Element row, int index, ParseReport report) {
   final path = '#exams tbody tr[$index]';

@@ -530,7 +530,26 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
                 ["examCampus", "examBuilding", "examRoom", "location", "time", "examDate"].includes(field)));
         const records = [];
         let invalid = 0;
-        for (const row of rows(table)) {
+        const examRows = rows(table);
+        const recognizedColumns = fields.courseName >= 0 &&
+            (fields.time >= 0 || fields.examDate >= 0 || fields.startTime >= 0);
+        const unfinishedEmpty = value => /^暂无["“「『]?未结束["”」』]?的考试安排[。！!]?$/i.test(value);
+        const officialUnfinishedEmpty = examRows.length === 1 && examRows[0].cells.length === 1 &&
+            unfinishedEmpty(read(examRows[0]));
+        const readyEmptyTable = doc.readyState === "complete" &&
+            !table.closest('[aria-busy=true]') && !!table.tBodies.length &&
+            !paginated(doc) && (
+                officialUnfinishedEmpty ||
+                recognizedColumns && ![...table.tBodies].some(body => body.rows.length) ||
+                examRows.length === 1 && examRows[0].cells.length === 1 &&
+                (emptyIn(examRows[0]) ||
+                  /^(?:当前学期)?(?:暂无|无|没有)(?:考试(?:安排)?(?:数据|信息|记录)?)[。！!]?$/i.test(read(examRows[0])))
+            );
+        if (readyEmptyTable)
+            return { status: "empty", count: 0, records,
+                ...(officialUnfinishedEmpty ? { emptyScope: "unfinished" } : {}),
+                ...(trace ? { examTrace: trace } : {}) };
+        for (const row of examRows) {
             if (row.cells.length === 1 && emptyIn(row)) continue;
             const value = key => short(read(row.cells[fields[key]]));
             const nameCell = row.cells[1];

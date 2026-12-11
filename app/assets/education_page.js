@@ -291,7 +291,10 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
     if (!["ok", "empty", "partial"].includes(data.status))
         return result(data.status === "unrecognized_page" ? "awaiting_data" : data.status, active, examDetail);
     if (kind === "exams")
-        return result(data.status, active, { ...examDetail, records: data.records, termScoped: semesterSelect?.value === termId });
+        return result(data.status, active, {
+            ...examDetail, records: data.records, emptyScope: data.emptyScope,
+            termScoped: data.emptyScope !== "unfinished" && semesterSelect?.value === termId
+        });
     const scoped = selectedScope ||
         (kind === "grades" && active.location.pathname.replace(/\/$/, "") === paths.grades + "/semester-index/" + termId);
     if (!scoped) return result("term_unavailable", active);

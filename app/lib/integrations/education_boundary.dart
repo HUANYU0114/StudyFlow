@@ -84,6 +84,7 @@ class EducationPageResult {
     'grade_scope_empty' => '当前页面暂无已发布成绩，其他学期待核',
     'grades_empty' => '暂无已发布成绩',
     'partial' => '已获取部分成绩，已有记录保留',
+    'empty' when body['emptyScope'] == 'unfinished' => '当前没有未结束的考试',
     'empty' => '该学期暂无记录',
     'unauthenticated' => '暂未恢复教务会话',
     'authentication_required' => '学校门户需要重新认证',
@@ -91,8 +92,8 @@ class EducationPageResult {
     'http_error' => _withReadEvidence('官方页面返回 HTTP 错误'),
     'restricted' => _withReadEvidence('学校页面限制了访问'),
     'term_unavailable' => '官方页面的学期范围无法确认',
-    'update_timeout' => '$stage超时',
     'current_term_unavailable' => '无法确认官方当前学期，已跳过课表与考试自动导入',
+    'update_timeout' => '$stage超时',
     'timeout' => stage == '导航' ? '载入官方页面超时' : '读取官方页面超时',
     'parse_error' => '官方数据结构无法解析',
     'awaiting_data' || 'loading' => '官方页面未加载可用结果',
@@ -581,9 +582,9 @@ class EducationBoundary {
           .invokeMethod<Object>('loadEducation', {
             'route': route,
             'observer': observer,
+            if (kind == 'schedule' && Platform.isWindows) 'courseShell': true,
             if (manualGrades) 'manualGrades': true,
             if (reusePortal) 'reusePortal': true,
-            if (kind == 'schedule' && Platform.isWindows) 'courseShell': true,
           })
           .timeout(
             Duration(

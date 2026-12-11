@@ -9,7 +9,8 @@ import 'package:studyflow/data/local_repositories.dart';
 import 'package:studyflow/data/official_import.dart';
 import 'package:studyflow/domain/academic.dart';
 import 'package:studyflow/domain/academic_projection.dart';
-import 'package:studyflow/domain/jwxt/jwxt_parser.dart' show RawPayload;
+import 'package:studyflow/domain/jwxt/jwxt_parser.dart'
+    show RawPayload, parseExamArrangement;
 import 'package:studyflow/domain/local_item.dart';
 import 'package:studyflow/domain/today_projection.dart';
 
@@ -75,6 +76,23 @@ void main() {
   late DriftLocalItemRepository local;
   final now = DateTime(2026, 11, 27, 7);
   final day = academicDay('2026-11-27');
+
+  test('official exam table accepts an empty row but rejects undecodable data', () {
+    final empty = parseExamArrangement(
+      const RawPayload(
+        body:
+            '<table id="exams"><tbody><tr><td colspan="4">暂无"未结束"的考试安排</td></tr></tbody></table>',
+      ),
+    );
+    expect(empty.value, isEmpty);
+    final malformed = parseExamArrangement(
+      const RawPayload(
+        body:
+            '<table id="exams"><tbody><tr><td>格式变化</td><td>未知</td></tr></tbody></table>',
+      ),
+    );
+    expect(malformed.value, isNull);
+  });
 
   setUp(() {
     db = StudyFlowDatabase(NativeDatabase.memory());
