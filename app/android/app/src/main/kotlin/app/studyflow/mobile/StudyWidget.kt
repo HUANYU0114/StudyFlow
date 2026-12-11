@@ -17,7 +17,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.Build
-import android.os.SystemClock
 import android.util.SizeF
 import android.util.TypedValue
 import kotlin.math.min
@@ -65,6 +64,8 @@ internal object StudyWidget {
     const val CLICK = "app.studyflow.mobile.WIDGET_CLICK"
     const val REFRESH = "app.studyflow.mobile.WIDGET_REFRESH"
     private const val COUNTDOWN_BOUNDARY = "app.studyflow.mobile.WIDGET_COUNTDOWN_BOUNDARY"
+    private const val COUNTDOWN_STEP_MS = 5 * 60_000L
+    private const val COUNTDOWN_WINDOW_MS = 60 * 60_000L
     const val CHANNEL = "app.studyflow.mobile/widget"
     var openItem: String? = null
     private fun prefs(c: Context) = c.getSharedPreferences("studyflow-widget", Context.MODE_PRIVATE)
@@ -144,6 +145,7 @@ internal object StudyWidget {
             val alarm = c.getSystemService(AlarmManager::class.java)
             alarm.cancel(alarmSender(c, REFRESH, 6001))
             alarm.cancel(alarmSender(c, COUNTDOWN_BOUNDARY, 6002))
+            alarm.cancel(alarmSender(c, COUNTDOWN_BOUNDARY, 6003))
         }
     }
 
@@ -281,14 +283,21 @@ internal object StudyWidget {
             Intent(c, CompactStudyWidget::class.java).setAction(action),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-    private fun renderCountdownBoundary(c: Context, feed: JSONObject, now: Long, exact: Boolean): Boolean {
+    private fun scheduleExamRefresh(c: Context, feed: JSONObject, now: Long, exact: Boolean) {
         val alarm = c.getSystemService(AlarmManager::class.java)
         val sender = alarmSender(c, COUNTDOWN_BOUNDARY, 6002)
+        val awakeSender = alarmSender(c, COUNTDOWN_BOUNDARY, 6003)
         val exams = feed.optJSONArray("exams")
         var startBoundary = Long.MAX_VALUE
+        var nextCountdown = Long.MAX_VALUE
         for (index in 0 until (exams?.length() ?: 0)) {
             val start = exams?.optJSONObject(index)?.optLong("startsAtUtcMs") ?: continue
-            if (start > now) startBoundary = minOf(startBoundary, start)
+            if (start <= now) continue
+            val remaining = start - now
+            val nextDisplay = if (remaining > COUNTDOWN_WINDOW_MS) start - COUNTDOWN_WINDOW_MS
+                else start - ((remaining - 1) / COUNTDOWN_STEP_MS) * COUNTDOWN_STEP_MS
+            startBoundary = minOf(startBoundary, start)
+            nextCountdown = minOf(nextCountdown, nextDisplay)
         }
         val midnight = Calendar.getInstance().apply {
             timeInMillis = now
@@ -298,19 +307,20 @@ internal object StudyWidget {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
-        val next = minOf(startBoundary, midnight)
+        val next = minOf(nextCountdown, midnight)
         if (exact && next == startBoundary) {
             try {
-                // Chronometer itself continues past zero. Redraw once at the exam start,
-                // including while idle, without starting the Flutter background worker.
+                // Prefer an exact delivery outside the allow-while-idle quota while awake.
+                // The wakeup alarm covers idle; intermediate updates do not wake the device.
+                alarm.setExact(AlarmManager.RTC, next, awakeSender)
                 alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, sender)
-                return true
+                return
             } catch (_: SecurityException) {
                 // Permission can be revoked between checking and setting the alarm.
             }
         }
+        alarm.cancel(awakeSender)
         alarm.set(AlarmManager.RTC, next, sender)
-        return false
     }
 
     fun render(c: Context) {
@@ -324,7 +334,7 @@ internal object StudyWidget {
         val alarm = c.getSystemService(AlarmManager::class.java)
         val restricted = Build.VERSION.SDK_INT >= 28 &&
             c.getSystemService(ActivityManager::class.java).isBackgroundRestricted
-        val live = renderCountdownBoundary(c, feed, now,
+        scheduleExamRefresh(c, feed, now,
             !restricted && (Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()))
         val boundary = feed.optLong("nextRecomputeAtUtcMs", 0)
         val refresh = alarmSender(c, REFRESH, 6001)
@@ -335,7 +345,7 @@ internal object StudyWidget {
             val options = m.getAppWidgetOptions(id)
             val sizes = launcherSizes(options)
             val fallback = minimumSize(options, detailed)
-            fun layout(size: SizeF) = layout(c, id, detailed, size, style, doc, now, live = live)
+            fun layout(size: SizeF) = layout(c, id, detailed, size, style, doc, now)
             val views = if (Build.VERSION.SDK_INT >= 31 && sizes.size in 1..4) {
                 RemoteViews(sizes.associateWith(::layout))
             } else {
@@ -364,7 +374,7 @@ internal object StudyWidget {
 
     private fun layout(
         c: Context, id: Int, detailed: Boolean, size: SizeF, style: JSONObject,
-        doc: JSONObject, now: Long, preview: Boolean = false, live: Boolean = false,
+        doc: JSONObject, now: Long, preview: Boolean = false,
     ): RemoteViews {
         val dark = when (style.optInt("theme")) {
             1 -> false
@@ -465,12 +475,21 @@ internal object StudyWidget {
                     val examSurface = if (dark) 0xff462a38.toInt() else 0xfff8eaee.toInt()
                     val examInk = if (dark) 0xfff6b2b9.toInt() else 0xffa23b48.toInt()
                     val start = slot.optLong("startsAtUtcMs")
-                    val clock = if (start in 1..now) "已开考" else ""
-                    val showClock = start > now && live && Build.VERSION.SDK_INT >= 24
+                    val remaining = start - now
+                    val clock = when {
+                        start <= 0 -> ""
+                        remaining <= 0 -> "已开考"
+                        remaining <= COUNTDOWN_STEP_MS -> "即将开考"
+                        remaining <= COUNTDOWN_WINDOW_MS -> {
+                            val minutes = ((remaining - 1) / COUNTDOWN_STEP_MS + 1) * 5
+                            "约${minutes}分钟"
+                        }
+                        else -> ""
+                    }
                     val date = if (start == 0L) slot.optString("day").takeLast(5) else dateAndTime(start, now)
                     val venue = slot.optString("location")
                     val subtitle = "$date · $venue"
-                    val clockWidth = if (showClock) detailPaint.measureText("00:00:00") else detailPaint.measureText(clock)
+                    val clockWidth = detailPaint.measureText(clock)
                     val showVenue = venue.isNotBlank() && style.optBoolean("showExamVenue", true) &&
                         detailPaint.measureText(subtitle) + clockWidth + dp(8f) <= examWidth
                     row.setInt(R.id.row_exam, "setBackgroundColor", (examSurface and 0x00ffffff) or (alpha shl 24))
@@ -481,17 +500,11 @@ internal object StudyWidget {
                     row.setTextColor(R.id.row_name, readableInk(examInk, examSurface))
                     row.setTextColor(R.id.row_detail, readableInk(examInk, examSurface))
                     row.setTextColor(R.id.row_time, readableInk(examInk, examSurface))
-                    row.setTextColor(R.id.exam_clock, readableInk(examInk, examSurface))
                     row.setTextViewTextSize(R.id.row_name, TypedValue.COMPLEX_UNIT_SP, rowSp)
-                    for (field in listOf(R.id.row_time, R.id.row_detail, R.id.exam_clock)) {
+                    for (field in listOf(R.id.row_time, R.id.row_detail)) {
                         row.setTextViewTextSize(field, TypedValue.COMPLEX_UNIT_SP, detailSp)
                     }
                     row.setViewVisibility(R.id.row_time, if (clock.isEmpty()) View.GONE else View.VISIBLE)
-                    if (showClock && Build.VERSION.SDK_INT >= 24) {
-                        row.setChronometerCountDown(R.id.exam_clock, true)
-                        row.setChronometer(R.id.exam_clock, SystemClock.elapsedRealtime() + start - now, null, true)
-                        row.setViewVisibility(R.id.exam_clock, View.VISIBLE)
-                    }
                     if (!preview) row.setOnClickPendingIntent(R.id.row_exam, open(c, id, kind, slot, key))
                     views.addView(R.id.widget_rows, row)
                     continue
@@ -513,9 +526,7 @@ internal object StudyWidget {
                         val day = slot.optString("day")
                         if (day == format(now, "yyyy-MM-dd")) "全天" else day.takeLast(5) + " 全天"
                     } else {
-                        val start = dateAndTime(slot.optLong("startsAtUtcMs"), now)
-                        val end = format(slot.optLong("endsAtUtcMs"), "HH:mm")
-                        if (size.width >= 280 && start.isNotEmpty() && end.isNotEmpty()) "$start–$end" else start
+                        dateAndTime(slot.optLong("startsAtUtcMs"), now)
                     }
                 }
                 val location = slot.optString("location")
