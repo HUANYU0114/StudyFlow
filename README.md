@@ -25,7 +25,8 @@
 
 ## 安装与使用
 
-- 发布后可在本仓库 **Releases** 下载 Android ARM64 APK、Windows x64 ZIP 和 `SHA256SUMS.txt`。
+- 发布后可在本仓库 **Releases** 下载 Android ARM64 APK、Windows x64 安装程序及便携 ZIP，并核对 `SHA256SUMS.txt`。
+- Windows 安装程序部署到当前用户的 `Programs\StudyFlow`，保留旧程序目录和学业数据。安装前请从托盘完全退出学序。首次安装或升级后可从安装目录运行 `studyflow.exe`。
 - Windows 版完整解压后运行 `studyflow.exe`。该 EXE 未做 Authenticode 签名。教务登录窗口需要 Microsoft Edge WebView2 Runtime。替换旧目录前，先从旧版本托盘退出学序，并备份本地数据。
 - Android 公开版使用独立包名 `app.studyflow.publicrelease` 和专用签名。私人开发版可以保留。公开版启动后有独立的数据和登录会话，可使用应用内备份迁移所需记录。自行构建请参阅[构建说明](docs/BUILD.md)。
 - 未连接教务时也可正常使用手动课程、考试与待办。导入、同步和 AI 分别在设置中启用。事项提醒需要系统通知许可，具体到达时间还取决于系统的渠道与闹钟设置。
