@@ -51,7 +51,7 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
     const active = pages.find(candidate => candidate.document.querySelector(
         kind === "grades" ? "form, select, table" : kind === "exams" ? "#exams" : ".courseTable, select",
     )) ?? pages[0];
-    if (!active && kind === "schedule" && location.pathname === "/student/home") {
+    if (!active && (kind === "schedule" || kind === "terms") && location.pathname === "/student/home") {
         // The official home opens this link as a tab with its timetable iframe.
         // A catalogue loaded outside that tab does not establish timetable coverage.
         const opened = Symbol.for("StudyFlow.openedOfficialTimetable");

@@ -209,7 +209,10 @@ class EducationUpdateRuntime {
     }
 
     EducationUpdateState? previous;
-    final session = EducationReadSession(runtimeOwnsCancellation: true);
+    final session = EducationReadSession(
+      runtimeOwnsCancellation: true,
+      backgroundWindows: reuseWindowsSession && !_foreground,
+    );
     var businessChanged = false;
     try {
       await updates.recoverInterrupted();
@@ -309,6 +312,9 @@ class EducationUpdateRuntime {
       status.add('学期目录 · ${catalogRead ? '读取完成' : result.message}');
       if (!catalogRead) {
         await updates.observed(result, now);
+        if (session.backgroundWindows && result.restricted) {
+          status.add('学校限制了本次后台读取。可打开学序，通过官方门户认证后使用手动导入。');
+        }
         status.addAll(selected.map((kind) => '${kind.label} · 未执行'));
         return status;
       }

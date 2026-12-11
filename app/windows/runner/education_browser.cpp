@@ -337,7 +337,7 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
   }
 
   void Load(const std::wstring& route, const std::wstring& observer, std::shared_ptr<Reply> reply,
-            bool reuse_portal, bool course_shell) {
+            bool reuse_portal, bool course_shell, bool start_official_portal) {
     if (route != L"/student/for-std/course-table" &&
         route != L"/student/for-std/exam-arrange" &&
         route != L"/student/for-std/grade/sheet/") {
@@ -347,7 +347,11 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
     // Both controllers use the same environment and default profile. Once SSO
     // confirmed that session, navigate to the enrolled student's official page
     // using it. A login redirect or 401/419 invalidates this confirmation.
-    const auto portal_stage = std::make_shared<int>(reuse_portal && session != "ready" ? 1 : 0);
+    // A previous login callback doesn't establish that a hidden reader can
+    // enter a business page directly. Give a new background run one normal
+    // portal/SSO traversal and stop on the first restriction instead.
+    const auto portal_stage = std::make_shared<int>(
+        reuse_portal && (start_official_portal || session != "ready") ? 1 : 0);
     const bool open_shell = course_shell && route == L"/student/for-std/course-table";
     const std::wstring target = open_shell ? kSchoolHome : L"https://jwxt.nwpu.edu.cn" + route;
     CloseReader();
@@ -781,7 +785,9 @@ EducationBrowser::EducationBrowser(HWND parent, flutter::BinaryMessenger* messen
           const auto* reuse = flag == args->end() ? nullptr : std::get_if<bool>(&flag->second);
           const auto shell_flag = args->find(Value("courseShell"));
           const auto* shell = shell_flag == args->end() ? nullptr : std::get_if<bool>(&shell_flag->second);
-          state->Load(text("route"), text("observer"), reply, reuse && *reuse, shell && *shell);
+          const auto portal_flag = args->find(Value("startOfficialPortal"));
+          const auto* portal = portal_flag == args->end() ? nullptr : std::get_if<bool>(&portal_flag->second);
+          state->Load(text("route"), text("observer"), reply, reuse && *reuse, shell && *shell, portal && *portal);
         } else if (const auto* value = std::get_if<std::string>(call.arguments())) {
           state->Evaluate(Wide(*value), reply);
         } else {

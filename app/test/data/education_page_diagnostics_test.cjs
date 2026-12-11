@@ -59,6 +59,32 @@ test('runtime semester metadata carries the official current term separately fro
   assert.match(result.semesterScript, /"id":19/);
 });
 
+test('term reader opens the official timetable link once and reads its same-origin frame', () => {
+  const home = synthetic();
+  home.location.pathname = '/student/home';
+  const frame = synthetic({ semesters: true });
+  let clicks = 0;
+  let added = false;
+  const link = new URL('https://jwxt.nwpu.edu.cn/student/for-std/course-table');
+  link.getClientRects = () => [1];
+  link.click = () => clicks++;
+  home.document.querySelectorAll = selector => {
+    if (selector === 'a[href]') return [link];
+    if (added && selector === 'iframe, frame') {
+      return [{ getClientRects: () => [1], contentWindow: frame.window }];
+    }
+    return [];
+  };
+  const read = () => vm.runInNewContext(`(${page})(() => ({}), 'terms', null)`, home);
+  assert.equal(read().status, 'awaiting_route');
+  assert.equal(read().status, 'awaiting_route');
+  assert.equal(clicks, 1);
+  added = true;
+  const result = read();
+  assert.equal(result.status, 'ok');
+  assert.equal(result.diagnosis.frame, 'frame');
+});
+
 test('catalogue before timetable stays pending, then reports partial coverage', () => {
   const context = synthetic();
   context.document.querySelector = selector => selector.startsWith('#allSemesters') ? { value: '21' } : null;

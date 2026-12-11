@@ -146,9 +146,13 @@ class EducationPageResult {
 
 /// One portal-first session per user action or scheduled update.
 class EducationReadSession {
-  EducationReadSession({this.runtimeOwnsCancellation = false});
+  EducationReadSession({
+    this.runtimeOwnsCancellation = false,
+    this.backgroundWindows = false,
+  });
 
   final bool runtimeOwnsCancellation;
+  final bool backgroundWindows;
   bool _navigated = false;
   EducationPageResult? _interrupted;
   String? diagnostic;
@@ -223,6 +227,7 @@ class EducationBoundary {
             runtimeOwnsCancellation: readSession.runtimeOwnsCancellation,
             cancelled: cancelled,
             reusePortal: reusePortal,
+            backgroundWindows: readSession.backgroundWindows,
             loaded: loaded,
           ),
           cancelled,
@@ -560,6 +565,7 @@ class EducationBoundary {
     bool manualGrades = false,
     bool examDiagnostics = false,
     bool reusePortal = false,
+    bool backgroundWindows = false,
     bool runtimeOwnsCancellation = false,
     required void Function() loaded,
   }) async {
@@ -582,7 +588,11 @@ class EducationBoundary {
           .invokeMethod<Object>('loadEducation', {
             'route': route,
             'observer': observer,
-            if (kind == 'schedule' && Platform.isWindows) 'courseShell': true,
+            if (Platform.isWindows &&
+                (kind == 'schedule' || backgroundWindows && kind == 'terms'))
+              'courseShell': true,
+            if (Platform.isWindows && backgroundWindows && reusePortal)
+              'startOfficialPortal': true,
             if (manualGrades) 'manualGrades': true,
             if (reusePortal) 'reusePortal': true,
           })
