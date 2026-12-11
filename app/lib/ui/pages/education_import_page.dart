@@ -118,15 +118,12 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
     final terms = catalog.terms;
     final result = catalog.result;
     final connected =
-        (terms.isNotEmpty || result.available) &&
         !result.stopsCollection &&
-        !result.networkFailure;
-    if (connected) {
-      await _updates.authenticated(
-        now: DateTime.now(),
-        verifiedOfficialLogin: verifiedOfficialLogin,
-      );
-    } else {
+        (verifiedOfficialLogin ||
+            (terms.isNotEmpty || result.available) && !result.transportFailure);
+    if (connected && !result.transportFailure && !verifiedOfficialLogin) {
+      await _updates.authenticated(now: DateTime.now());
+    } else if (!connected || result.transportFailure) {
       await _updates.observed(result, DateTime.now());
     }
     if (!mounted) return;
@@ -154,6 +151,8 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
       }
       _status = _ready
           ? null
+          : result.transportFailure
+          ? result.message
           : _connected
           ? '当前未识别到可导入学期，可刷新后重试。'
           : result.requiresManualAuthentication
@@ -164,6 +163,16 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
 
   Future<void> _login() => _run(() async {
     if (await _education.authenticate() && mounted) {
+      await _updates.authenticated(
+        now: DateTime.now(),
+        verifiedOfficialLogin: true,
+      );
+      if (!mounted) return;
+      setState(() {
+        _connected = true;
+        _termsReady = false;
+        _status = '已登录，正在读取可导入学期。';
+      });
       await _refreshTerms(verifiedOfficialLogin: true);
     } else if (mounted) {
       setState(() => _status = '登录未完成。');

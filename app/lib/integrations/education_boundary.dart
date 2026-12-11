@@ -34,6 +34,7 @@ class EducationPageResult {
 
   bool get networkFailure =>
       status == 'navigation_error' || status == 'timeout' && stage == '导航';
+  bool get transportFailure => networkFailure || status == 'http_error';
 
   bool get restricted =>
       status == 'restricted' || body['interruption'] == 'restricted';
@@ -83,8 +84,9 @@ class EducationPageResult {
     'empty' => '该学期暂无记录',
     'unauthenticated' => '暂未恢复教务会话',
     'authentication_required' => '学校门户需要重新认证',
-    'navigation_error' => '无法连接官方页面，请检查网络后重试',
-    'restricted' => '学校页面限制了访问',
+    'navigation_error' => _withReadEvidence('无法连接官方页面，请检查网络后重试'),
+    'http_error' => _withReadEvidence('官方页面返回 HTTP 错误'),
+    'restricted' => _withReadEvidence('学校页面限制了访问'),
     'term_unavailable' => '官方页面的学期范围无法确认',
     'update_timeout' => '$stage超时',
     'timeout' => stage == '导航' ? '载入官方页面超时' : '读取官方页面超时',
@@ -96,6 +98,27 @@ class EducationPageResult {
     'update_failed' => '更新未完成，已保留之前的数据',
     _ => '读取失败',
   };
+
+  String _withReadEvidence(String message) {
+    final source = switch (body['phase']) {
+      'portal' => '翱翔门户',
+      'sso' => '教务单点登录',
+      'business' => '教务业务页',
+      _ => null,
+    };
+    final code = body['code'];
+    final reason = switch (body['reason']) {
+      'http' when code is int && code >= 400 && code <= 599 => 'HTTP $code',
+      'response_http' when code == 403 || code == 412 || code == 429 =>
+        '业务响应 HTTP $code',
+      'webview' when code is int && code >= 0 && code <= 255 =>
+        'WebView2 状态 $code',
+      'page' => '页面提示',
+      _ => null,
+    };
+    final evidence = [source, reason].nonNulls.join(' · ');
+    return evidence.isEmpty ? message : '$message（$evidence）';
+  }
 
   String get diagnostic {
     final data = body['diagnosis'];
@@ -204,7 +227,7 @@ class EducationBoundary {
     if (terms.isEmpty &&
         !cancelled() &&
         !result.stopsCollection &&
-        !result.networkFailure &&
+        !result.transportFailure &&
         result.status != 'cancelled') {
       result = await read(EducationDataset.grades);
       terms = _terms(result);
@@ -550,8 +573,8 @@ class EducationBoundary {
           '($adapter)("observeSchedule", window, ${jsonEncode(termId)})',
         _ => '',
       };
-      final status = await _session
-          .invokeMethod<String>('loadEducation', {
+      final navigation = await _session
+          .invokeMethod<Object>('loadEducation', {
             'route': route,
             'observer': observer,
             if (manualGrades) 'manualGrades': true,
@@ -567,9 +590,20 @@ class EducationBoundary {
             ),
             onTimeout: () => "timeout",
           );
-      if (status != 'loaded' || cancelled()) {
+      if (navigation != 'loaded' || cancelled()) {
+        final evidence = navigation is Map ? navigation : const {};
+        final status = navigation is String ? navigation : evidence['status'];
         return EducationPageResult(
-          cancelled() ? 'cancelled' : status ?? 'navigation_error',
+          cancelled()
+              ? 'cancelled'
+              : status is String
+              ? status
+              : 'navigation_error',
+          body: {
+            'reason': evidence['reason'],
+            'phase': evidence['phase'],
+            'code': evidence['code'],
+          },
           stage: '导航',
         );
       }

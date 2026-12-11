@@ -383,9 +383,16 @@ void main() {
       boundary.restricted = true;
       final denied = await runtime.run(now, startup: true);
       expect(denied, containsAll(['课表 · 未执行', '考试 · 未执行', '全部已发布成绩 · 未执行']));
-      expect((await updates.read()).blocked, isNull);
-      expect((await updates.read()).lastSuccess, isNull);
+      final restricted = await updates.read();
+      expect(restricted.blocked, isNull);
+      expect(restricted.failureKind, 'restricted');
+      expect(restricted.lastSuccess, isNull);
+      expect(restricted.retryNotBefore, isNotNull);
       boundary.restricted = false;
+      final beforeRetry = now.add(const Duration(minutes: 1));
+      expect((await updates.read()).automaticDue(beforeRetry), isFalse);
+      await runtime.run(beforeRetry);
+      expect((await updates.read()).lastSuccess, isNull);
       boundary.restrictGrades = true;
       final partial = await runtime.run(now.add(const Duration(minutes: 31)));
       expect(partial.join(), contains('仅归并已通过校验的数据'));

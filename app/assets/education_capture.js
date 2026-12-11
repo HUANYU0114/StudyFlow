@@ -30,7 +30,7 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
         const getObservation = () => {
             const existing = window[observationKey];
             if (existing) return existing;
-            const observation = { kind, termId, restricted: false, expired: false,
+            const observation = { kind, termId, restricted: 0, expired: false,
                 pending: 0, payload: null, lessons: [], semester: null, skipped: 0, scope: null, shape: null,
                 receivedAt: 0,
                 requests: 0, responses: 0, installedAt: window.performance?.now() ?? 0,
@@ -58,7 +58,7 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
                 if (!request) return null;
                 const matched = routeFor(finalUrl) === request;
                 if (matched) observation.responses++;
-                if ([403, 412, 429].includes(status)) observation.restricted = true;
+                if (matched && [403, 412, 429].includes(status)) observation.restricted = status;
                 if ([401, 419].includes(status)) observation.expired = true;
                 try {
                     if (new window.URL(finalUrl, location.href).hostname === "uis.nwpu.edu.cn" ||
@@ -287,7 +287,9 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
         if (observing) return { status: "observer_ready" };
         const trace = kind === "grades" ? { gradeTrace: observed.diagnostics() }
             : { scheduleTrace: observed.diagnostics() };
-        if (observed.restricted) return { status: "restricted", ...trace };
+        if (observed.restricted) return {
+            status: "restricted", reason: "response_http", code: observed.restricted, phase: "business", ...trace
+        };
         if (observed.expired) return { status: "unauthenticated", ...trace };
         if (kind === "schedule") {
             const activities = observed.payload?.activities;
@@ -346,8 +348,10 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
     }
     const hasLogin = documents.some(doc => [...doc.querySelectorAll('input[type="password"]')].some(shown));
     if (hasLogin) return failure("unauthenticated", "请在学校官方认证页恢复会话。");
-    if (documents.some(doc => /^[^]{0,160}(Precondition Failed|Too Many Requests|访问受限|请求过于频繁)/i.test(read(doc.body).slice(0, 160))))
-        return failure("restricted", "学校页面限制了访问。请查看原始页面。");
+    const restriction = /^(?:(?:403|412|429)\s*[:：-]?\s*)?(?:访问受限|请求过于频繁|Precondition Failed|Too Many Requests)(?:$|[\s：:。.!！])/i;
+    if (documents.some(doc => [doc.title, doc.querySelector("h1")?.innerText, doc.body?.innerText]
+        .some(value => restriction.test((value ?? "").trim().slice(0, 200)))))
+        return { status: "restricted", reason: "page", phase: "business" };
 
     const isEmpty = value => /^(?:暂无(?:数据|记录|(?:已发布)?成绩|考试|考试安排|课程|排课信息)|无(?:数据|记录|成绩|考试|考试安排)|没有(?:查询到|找到)?(?:数据|记录|考试安排|课程成绩)|未(?:查询|查找)到(?:相关)?(?:数据|记录|考试安排|课程成绩)|查询结果为空|No (?:data|records)(?: available)?)[。！!]?$/i.test(value);
     const emptyIn = element => [element, ...element.querySelectorAll("td,.empty,.no-data,.dataTables_empty,[role=status]")]

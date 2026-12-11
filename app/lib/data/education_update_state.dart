@@ -346,6 +346,7 @@ class EducationUpdateRepository {
           _ when result.status == 'login_incomplete' => 'official_login',
           _ when result.requiresManualAuthentication => 'authentication',
           _ when result.restricted => 'restricted',
+          _ when result.status == 'http_error' => 'http',
           _
               when result.status == 'timeout' ||
                   result.status == 'update_timeout' =>

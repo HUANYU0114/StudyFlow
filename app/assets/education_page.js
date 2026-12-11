@@ -54,9 +54,10 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
     if (!active) return result("awaiting_route");
     const doc = active.document;
     if (doc.readyState === "loading") return result("loading", active);
-    const restricted = (doc.body?.innerText ?? "").slice(0, 200);
-    if (/访问受限|请求过于频繁|Precondition Failed|Too Many Requests/i.test(restricted))
-        return result("restricted", active);
+    const restriction = /^(?:(?:403|412|429)\s*[:：-]?\s*)?(?:访问受限|请求过于频繁|Precondition Failed|Too Many Requests)(?:$|[\s：:。.!！])/i;
+    if ([doc.title, doc.querySelector("h1")?.innerText, doc.body?.innerText]
+        .some(text => restriction.test((text ?? "").trim().slice(0, 200))))
+        return result("restricted", active, { reason: "page", phase: "business" });
 
     const semesterScript = [...doc.scripts].map(script => script.textContent)
         .map(text => text.match(/(?:var|const|let)\s+semesters\s*=\s*(?:JSON\.parse\(\s*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\s*\)|\[[\s\S]*?\]\s*;)/)?.[0])

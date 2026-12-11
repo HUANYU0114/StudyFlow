@@ -46,10 +46,12 @@ bool PortalReady(const Location& location) {
 }
 
 constexpr wchar_t kEducationPageState[] = LR"JS((() => {
-              if (/\u8bbf\u95ee\u53d7\u9650|\u8bf7\u6c42\u8fc7\u4e8e\u9891\u7e41|Too Many Requests|Precondition Failed/i.test((document.body?.innerText ?? '').slice(0, 200)))
-                return 'restricted';
               if (Array.from(document.querySelectorAll('input[type=password], input[autocomplete=one-time-code]')).some(field => field.getClientRects().length > 0))
                 return 'authentication';
+              const restriction = /^(?:(?:403|412|429)\s*[:\uff1a-]?\s*)?(?:\u8bbf\u95ee\u53d7\u9650|\u8bf7\u6c42\u8fc7\u4e8e\u9891\u7e41|Too Many Requests|Precondition Failed)(?:$|[\s\uff1a:\u3002.!\uff01])/i;
+              if ([document.title, document.querySelector('h1')?.innerText, document.body?.innerText]
+                    .some(text => restriction.test((text ?? '').trim().slice(0, 200))))
+                return 'restricted';
               if (location.hostname === 'jwxt.nwpu.edu.cn' &&
                   (location.pathname === '/student/home' ||
                    document.querySelector('a[href*="/course-table"], a[href*="/exam-arrange"], #exams')))
@@ -86,8 +88,10 @@ struct View : std::enable_shared_from_this<View> {
   HWND read = nullptr;
   bool page_unavailable = true;
   uint64_t navigation = 0;
+  UINT64 navigation_id = 0;
   std::function<void()> continue_auth;
   std::function<bool(const Location&)> navigation_allowed;
+  std::function<void(ICoreWebView2*)> same_document_navigation;
   ComPtr<ICoreWebView2Controller> controller;
   ComPtr<ICoreWebView2> core;
   std::function<void(ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*)> navigation_done;
@@ -208,6 +212,7 @@ struct View : std::enable_shared_from_this<View> {
         [weak](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
           if (const auto view = weak.lock()) {
             ++view->navigation;
+            args->get_NavigationId(&view->navigation_id);
             view->page_unavailable = true;
           }
           LPWSTR uri = nullptr;
@@ -253,10 +258,22 @@ struct View : std::enable_shared_from_this<View> {
         if (view && view->window) PostMessageW(view->window, WM_CLOSE, 0, 0);
         return S_OK;
       }).Get(), &token);
+    if (FAILED(core->add_SourceChanged(Callback<ICoreWebView2SourceChangedEventHandler>(
+      [weak](ICoreWebView2* sender, ICoreWebView2SourceChangedEventArgs* args) -> HRESULT {
+        const auto view = weak.lock();
+        BOOL new_document = TRUE;
+        if (view && view->same_document_navigation &&
+            SUCCEEDED(args->get_IsNewDocument(&new_document)) && !new_document) {
+          view->same_document_navigation(sender);
+        }
+        return S_OK;
+      }).Get(), &token))) return false;
     core->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(
       [weak](ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
         const auto view = weak.lock();
         if (view) {
+          UINT64 id = 0;
+          if (SUCCEEDED(args->get_NavigationId(&id)) && id != view->navigation_id) return S_OK;
           BOOL success = FALSE;
           args->get_IsSuccess(&success);
           ComPtr<ICoreWebView2NavigationCompletedEventArgs2> http;
@@ -292,9 +309,21 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
   std::string reader_status = "loading";
   bool reader_started = false;
 
-  void CompleteLoad(const std::string& status) {
+  void CompleteLoad(const std::string& status, const char* reason = nullptr,
+                    int code = 0, const char* phase = nullptr) {
     reader_status = status;
-    if (auto reply = std::move(load_reply)) reply->Success(Value(status));
+    if (auto reply = std::move(load_reply)) {
+      if (!reason) {
+        reply->Success(Value(status));
+        return;
+      }
+      reply->Success(Value(flutter::EncodableMap{
+          {Value("status"), Value(status)},
+          {Value("reason"), Value(reason)},
+          {Value("code"), Value(code)},
+          {Value("phase"), Value(phase)},
+      }));
+    }
   }
 
   void CloseReader() {
@@ -323,6 +352,23 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
       if (FAILED(result)) { state->CompleteLoad("navigation_error"); return; }
       state->reader = std::make_shared<View>();
       const std::weak_ptr<View> reader_view = state->reader;
+      const auto continue_from_portal =
+          [weak, reader_view, portal_stage](ICoreWebView2* sender, const Location& location) {
+            const auto active = weak.lock();
+            if (!active || !active->reader_started || active->reader != reader_view.lock() ||
+                active->reader_status != "loading" || *portal_stage != 1 || !PortalReady(location))
+              return false;
+            *portal_stage = 2;
+            if (FAILED(sender->Navigate(kSso))) active->CompleteLoad("navigation_error");
+            return true;
+          };
+      state->reader->same_document_navigation = [continue_from_portal](ICoreWebView2* sender) {
+        LPWSTR uri = nullptr;
+        sender->get_Source(&uri);
+        const auto location = TrustedLocation(uri);
+        CoTaskMemFree(uri);
+        continue_from_portal(sender, location);
+      };
       state->reader->navigation_allowed = [weak, reader_view, portal_stage](const Location& location) {
         const auto active = weak.lock();
         if (!active || !active->reader_started || active->reader != reader_view.lock()) return false;
@@ -335,7 +381,7 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
             location.host == L"ecampus.nwpu.edu.cn" ? "unauthenticated" : "wrong_page");
         return false;
       };
-      state->reader->navigation_done = [weak, reader_view, portal_stage, route](ICoreWebView2* sender,
+      state->reader->navigation_done = [weak, reader_view, portal_stage, route, continue_from_portal](ICoreWebView2* sender,
                                              ICoreWebView2NavigationCompletedEventArgs* args) {
         const auto active = weak.lock();
         if (!active || !active->reader_started || active->reader != reader_view.lock() ||
@@ -344,29 +390,34 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
         ComPtr<ICoreWebView2NavigationCompletedEventArgs2> http;
         int status = 0;
         if (SUCCEEDED(base.As(&http))) http->get_HttpStatusCode(&status);
-        if (status == 401 || status == 419) { active->CompleteLoad("unauthenticated"); return; }
+        const char* phase = *portal_stage == 1 ? "portal" : *portal_stage == 2 ? "sso" : "business";
+        if (status == 401 || status == 419) {
+          active->CompleteLoad("unauthenticated", "http", status, phase); return;
+        }
         if (status == 403 || status == 412 || status == 429) {
-          active->CompleteLoad("restricted"); return;
+          active->CompleteLoad("restricted", "http", status, phase); return;
         }
         BOOL ok = FALSE;
         args->get_IsSuccess(&ok);
+        COREWEBVIEW2_WEB_ERROR_STATUS web_error = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+        if (!ok) args->get_WebErrorStatus(&web_error);
         LPWSTR source = nullptr;
         sender->get_Source(&source);
         const auto location = TrustedLocation(source);
         CoTaskMemFree(source);
-        if (!ok || status >= 400) {
-          active->CompleteLoad("navigation_error");
+        if (status >= 400) {
+          active->CompleteLoad("http_error", "http", status, phase);
+          return;
+        }
+        if (!ok) {
+          active->CompleteLoad("navigation_error", "webview", static_cast<int>(web_error), phase);
           return;
         }
         if (*portal_stage >= 1 && *portal_stage <= 2) {
-          if (*portal_stage == 1 && PortalReady(location)) {
-            *portal_stage = 2;
-            if (FAILED(sender->Navigate(kSso))) active->CompleteLoad("navigation_error");
-            return;
-          }
+          if (continue_from_portal(sender, location)) return;
           ComPtr<ICoreWebView2> current_view(sender);
           const auto recognize = Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-            [weak, reader_view, current_view, portal_stage, route, location](HRESULT hr, LPCWSTR value) -> HRESULT {
+            [weak, reader_view, current_view, portal_stage, route, location, phase](HRESULT hr, LPCWSTR value) -> HRESULT {
               const auto active = weak.lock();
               if (FAILED(hr) || !value || !active || !active->load_reply ||
                   active->reader != reader_view.lock() || active->reader_status != "loading") return S_OK;
@@ -375,8 +426,10 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
               const auto current = TrustedLocation(uri);
               CoTaskMemFree(uri);
               if (current.host != location.host || current.path != location.path) return S_OK;
-              if (wcscmp(value, L"\"authentication\"") == 0) active->CompleteLoad("authentication_required");
-              else if (wcscmp(value, L"\"restricted\"") == 0) active->CompleteLoad("restricted");
+              if (wcscmp(value, L"\"authentication\"") == 0)
+                active->CompleteLoad("authentication_required", "page", 0, phase);
+              else if (wcscmp(value, L"\"restricted\"") == 0)
+                active->CompleteLoad("restricted", "page", 0, phase);
               else if (*portal_stage == 2 && location.host == kSchool && wcscmp(value, L"\"ready\"") == 0) {
                 *portal_stage = 3;
                 if (FAILED(current_view->Navigate((L"https://jwxt.nwpu.edu.cn" + route).c_str())))
@@ -463,12 +516,24 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
     main_view->core->Navigate(kSso);
   }
 
+  void OnAuthSourceChanged(ICoreWebView2* sender) {
+    if (!auth_reply || tried_sso) return;
+    LPWSTR uri = nullptr;
+    sender->get_Source(&uri);
+    const auto location = TrustedLocation(uri);
+    CoTaskMemFree(uri);
+    if (PortalReady(location)) ContinueAuth();
+  }
+
   void FinishAuth() {
     if (!auth_reply) return;
     session = "ready";
-    if (direct_view) return;
     auto reply = std::move(auth_reply);
     busy = false;
+    if (direct_view) {
+      reply->Success(Value("ready"));
+      return;
+    }
     // Retain the profile controller so session cookies survive between reads.
     if (main_view && main_view->window) {
       main_view->controller->put_IsVisible(FALSE);
@@ -498,21 +563,20 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
     if (FAILED(hr)) done(hr);
   }
 
-  void Open(bool visible, View::Ready done, bool direct = false) {
-    const auto start = direct ? L"https://jwxt.nwpu.edu.cn/student/home" : kPortal;
+  void Open(bool visible, View::Ready done) {
     if (main_view && main_view->window && main_view->core) {
       if (visible) {
         main_view->controller->put_IsVisible(TRUE);
         ShowWindow(main_view->window, SW_RESTORE);
         SetForegroundWindow(main_view->window);
-        main_view->core->Navigate(start);
+        main_view->core->Navigate(kPortal);
       }
       done(S_OK);
       return;
     }
     const auto weak = weak_from_this();
     const auto request = auth_reply;
-    EnsureEnvironment([weak, visible, request, done, start](HRESULT result) {
+    EnsureEnvironment([weak, visible, request, done](HRESULT result) {
       const auto state = weak.lock();
       if (!state || FAILED(result)) { done(E_FAIL); return; }
       if (visible && state->auth_reply != request) return;
@@ -536,13 +600,16 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
       state->main_view->navigation_done = [weak](ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* args) {
         if (const auto state = weak.lock()) state->OnNavigation(sender, args);
       };
+      state->main_view->same_document_navigation = [weak](ICoreWebView2* sender) {
+        if (const auto state = weak.lock()) state->OnAuthSourceChanged(sender);
+      };
       state->main_view->Create(state->owner, state->environment.Get(), visible, visible,
-        [weak, visible, request, done, start](HRESULT status) {
+        [weak, visible, request, done](HRESULT status) {
           const auto state = weak.lock();
           if (visible && (!state || state->auth_reply != request)) return;
           if (state && SUCCEEDED(status) && visible) {
             state->session = "unknown";
-            state->main_view->core->Navigate(start);
+            state->main_view->core->Navigate(kPortal);
           }
           done(status);
         });
@@ -568,6 +635,9 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
     popup_view->navigation_done = [weak_state](ICoreWebView2* sender,
                                                ICoreWebView2NavigationCompletedEventArgs* completed) {
       if (const auto state = weak_state.lock()) state->OnNavigation(sender, completed);
+    };
+    popup_view->same_document_navigation = [weak_state](ICoreWebView2* sender) {
+      if (const auto state = weak_state.lock()) state->OnAuthSourceChanged(sender);
     };
     popup_view->Create(main_view->window, environment.Get(), false, true,
       [weak, original, deferral](HRESULT result) {
@@ -598,8 +668,7 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
     if (!success || code >= 400 || location.host.empty()) return;
     if (location.host == L"ecampus.nwpu.edu.cn") {
       session = "portal";
-      if (!tried_sso && PortalReady(location) && main_view &&
-          sender == main_view->core.Get()) ContinueAuth();
+      if (!tried_sso && PortalReady(location)) ContinueAuth();
       return;
     }
     if (location.host != kSchool) { session = "authentication"; return; }
@@ -727,7 +796,7 @@ EducationBrowser::EducationBrowser(HWND parent, flutter::BinaryMessenger* messen
             active->busy = false;
             if (auto failed = std::move(active->auth_reply)) failed->Error("education-unavailable");
           }
-        }, direct);
+        });
       } else {
         state->Clear([weak, reply](HRESULT hr) {
           if (const auto active = weak.lock()) {

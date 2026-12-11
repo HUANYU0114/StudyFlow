@@ -300,7 +300,7 @@ class EducationUpdateRuntime {
       final connected =
           (terms.isNotEmpty || result.available) &&
           !result.stopsCollection &&
-          !result.networkFailure;
+          !result.transportFailure;
       status.add('刷新登录状态 · ${connected ? '教务已连接' : result.message}');
       if (!connected) {
         await updates.observed(result, now);

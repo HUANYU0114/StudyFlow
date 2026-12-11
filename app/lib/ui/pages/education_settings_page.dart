@@ -93,16 +93,10 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
           ? await _education.openOfficial()
           : await _education.authenticate();
       if (!ready || !mounted) return;
-      final catalog = await _education.readTerms(cancelled: () => !mounted);
-      if (!mounted) return;
-      if (catalog.terms.isNotEmpty || catalog.result.available) {
-        await _updates.authenticated(
-          now: DateTime.now(),
-          verifiedOfficialLogin: !direct,
-        );
-      } else {
-        await _updates.observed(catalog.result, DateTime.now());
-      }
+      await _updates.authenticated(
+        now: DateTime.now(),
+        verifiedOfficialLogin: !direct,
+      );
     } finally {
       _runtime.leaveManual();
     }

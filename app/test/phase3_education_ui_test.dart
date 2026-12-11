@@ -253,7 +253,18 @@ void main() {
       expect(find.text('教务接入'), findsOneWidget);
       await tap(find.widgetWithText(ListTile, '手动导入'));
       expect(find.text('教务未连接'), findsOneWidget);
-      await tap(find.text('官方账号登录'));
+      delayNextLoad = true;
+      await tester.tap(find.text('官方账号登录'));
+      for (var frame = 0; frame < 12 && pendingLoad == null; frame++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(pendingLoad, isNotNull);
+      expect(find.text('教务已连接'), findsOneWidget);
+      expect(find.text('已登录，正在读取可导入学期。'), findsOneWidget);
+      final initialLoad = pendingLoad!;
+      pendingLoad = null;
+      initialLoad.complete('loaded');
+      await tester.pumpAndSettle();
       expect(calls, contains('authenticate'));
       expect(find.text('教务已连接'), findsOneWidget);
       expect(find.text('官方账号登录'), findsNothing);
