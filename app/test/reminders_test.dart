@@ -235,6 +235,40 @@ void main() {
     expect(transport.state, isEmpty);
     expect(transport.calls, 3);
   });
+
+  test(
+    'Android keeps a delayed real event eligible until its grace expires',
+    () async {
+      const grace = Duration(minutes: 30);
+      final transport = _MemoryTransport();
+      final scheduler = ReminderScheduler(transport);
+      final entry = plan(
+        [exam('near', start)],
+        withRules: ReminderRules(
+          enabled: true,
+          offsets: {
+            ReminderKind.exam: [0],
+          },
+        ),
+      ).single;
+      await scheduler.apply(
+        [entry],
+        now: start.add(const Duration(minutes: 21)),
+        recoverRecent: true,
+        lateWindow: grace,
+        elapsedEventWindow: grace,
+      );
+      expect(transport.state, {entry.id: entry.token});
+      await scheduler.apply(
+        [entry],
+        now: start.add(grace),
+        recoverRecent: true,
+        lateWindow: grace,
+        elapsedEventWindow: grace,
+      );
+      expect(transport.state, isEmpty);
+    },
+  );
 }
 
 class _MemoryTransport implements ReminderTransport {

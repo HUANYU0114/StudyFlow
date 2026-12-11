@@ -365,6 +365,8 @@ class ReminderScheduler {
     List<ReminderEntry> plan, {
     DateTime? now,
     bool recoverRecent = false,
+    Duration lateWindow = const Duration(minutes: 15),
+    Duration elapsedEventWindow = const Duration(minutes: 5),
   }) async {
     final registered = await transport.scheduled();
     final desired = {
@@ -372,8 +374,8 @@ class ReminderScheduler {
         if (now == null ||
             !entry.at.isBefore(now) ||
             (recoverRecent || registered[entry.id] == entry.token) &&
-                now.isBefore(entry.at.add(const Duration(minutes: 15))) &&
-                now.isBefore(entry.event.add(const Duration(minutes: 5))))
+                now.isBefore(entry.at.add(lateWindow)) &&
+                now.isBefore(entry.event.add(elapsedEventWindow)))
           entry.id: entry,
     };
     final cancel = registered.keys

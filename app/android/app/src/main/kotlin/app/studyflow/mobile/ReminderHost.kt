@@ -13,12 +13,14 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.TimeZone
 
 internal object ReminderHost {
     const val JOB = 7001
     private const val PERIODIC = 7002
     fun handles(job: Int) = job == JOB || job == PERIODIC
     private const val MINUTE_MS = 60_000L
+    private const val ALLOWED_LATENESS = 30 * MINUTE_MS
     private const val ALARM = "app.studyflow.mobile.REMINDER_ALARM"
     private const val REFRESH = "app.studyflow.mobile.REMINDER_REFRESH"
     private const val CHANNEL = "app.studyflow.mobile/reminders"
@@ -217,6 +219,9 @@ internal object ReminderHost {
 
     private fun exact(context: Context) = Build.VERSION.SDK_INT < 31 || alarm(context).canScheduleExactAlarms()
 
+    private fun expiresAt(item: JSONObject) =
+        minOf(item.optLong("at"), item.optLong("event")) + ALLOWED_LATENESS
+
     private fun currentRegistrations(context: Context): JSONObject {
         val entries = registered(context)
         val exactNow = exact(context)
@@ -237,7 +242,11 @@ internal object ReminderHost {
             val id=value as? String ?: continue
             if (!id.matches(Regex("[a-f0-9]{32}"))) continue
             alarm(context).cancel(alarmIntent(context,id,null))
-            manager(context).cancel(id,7001)
+            val previous = entries.optJSONObject(id)
+            if (previous == null || !previous.optBoolean("delivered") ||
+                System.currentTimeMillis() < expiresAt(previous)) {
+                manager(context).cancel(id,7001)
+            }
             entries.remove(id)
         }
         val history = delivered(context)
@@ -248,8 +257,7 @@ internal object ReminderHost {
             val at=item.optLong("at")
             if (!id.matches(Regex("[a-f0-9]{32}")) || !token.matches(Regex("[a-f0-9]{64}")) ||
                 item.optString("kind") !in kinds ||
-                System.currentTimeMillis() >= minOf(at + 15 * MINUTE_MS,
-                    item.optLong("event") + 5 * MINUTE_MS)) continue
+                System.currentTimeMillis() >= expiresAt(item)) continue
             try {
                 val previous=entries.optJSONObject(id)
                 if (history.has(token) ||
@@ -270,6 +278,7 @@ internal object ReminderHost {
             } catch (_: RuntimeException) { errors++ }
         }
         check(prefs(context).edit().putString("entries",entries.toString())
+            .putString("zone", TimeZone.getDefault().id)
             .putBoolean("exact", exact(context)).putInt("errors", errors).commit())
         return errors
     }
@@ -304,6 +313,31 @@ internal object ReminderHost {
             .setMinimumLatency(1000).setOverrideDeadline(60_000).build())
     }
 
+    private fun restore(context: Context, preserveTimes: Boolean) {
+        val store = prefs(context)
+        val entries = registered(context)
+        val surviving = JSONObject()
+        val pending = mutableListOf<String>()
+        val sameZone = store.getString("zone", null) == TimeZone.getDefault().id
+        for (id in entries.keys()) {
+            val item = entries.optJSONObject(id) ?: continue
+            if (item.optBoolean("delivered")) {
+                surviving.put(id, item)
+                continue
+            }
+            alarm(context).cancel(alarmIntent(context,id,null))
+            if (preserveTimes && sameZone) pending.add(item.toString())
+        }
+        // Persist invalidation before attempting recovery. The Dart job can
+        // still rebuild any entries we fail to register from local business data.
+        check(store.edit().putString("entries", surviving.toString())
+            .putBoolean("exact", exact(context)).commit())
+        if (enabled(context) && pending.isNotEmpty()) {
+            for (batch in pending.chunked(250)) reconcile(context, emptyList<String>(), batch)
+        }
+        enqueue(context)
+    }
+
     fun receive(context: Context,intent: Intent) {
         when (intent.action) {
             ALARM -> {
@@ -317,17 +351,20 @@ internal object ReminderHost {
                     return
                 }
                 val entries=registered(context)
-                val item=entries.optJSONObject(id) ?: return
-                val token=intent.getStringExtra("token") ?: return
+                val item=entries.optJSONObject(id)
+                val token=intent.getStringExtra("token")
+                if (item == null || token == null) {
+                    alarmOutcome(context, "missing_registration")
+                    return
+                }
                 val now = System.currentTimeMillis()
-                val at = item.optLong("at")
                 val starts = item.optLong("event")
                 if (item.optString("token") != token || item.optBoolean("delivered") ||
                     delivered(context).has(token)) {
                     alarmOutcome(context, "stale")
                     return
                 }
-                if (now >= minOf(at + 15 * MINUTE_MS, starts + 5 * MINUTE_MS)) {
+                if (now >= expiresAt(item)) {
                     alarmOutcome(context, "expired")
                     entries.remove(id)
                     prefs(context).edit().putString("entries", entries.toString()).apply()
@@ -357,12 +394,10 @@ internal object ReminderHost {
                 maintenance(context)
                 enqueue(context)
             }
-            Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_TIME_CHANGED,Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
             "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" -> {
-                val entries=registered(context)
-                for (id in entries.keys()) alarm(context).cancel(alarmIntent(context,id,null))
-                prefs(context).edit().putString("entries","{}").commit()
-                enqueue(context)
+                restore(context, preserveTimes = intent.action != Intent.ACTION_TIMEZONE_CHANGED)
                 EducationSchedule.restore(context, replace = true)
             }
         }

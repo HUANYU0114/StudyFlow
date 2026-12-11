@@ -15,6 +15,8 @@ class AndroidReminderRuntime implements ReminderTransport {
   AndroidReminderRuntime(this.database);
 
   static const _channel = MethodChannel('app.studyflow.mobile/reminders');
+  // Match the native receiver's allowance for Android's inexact delivery.
+  static const _lateWindow = Duration(minutes: 30);
   final StudyFlowDatabase database;
   final List<StreamSubscription<Object?>> _subscriptions = [];
   Timer? _pending;
@@ -65,11 +67,15 @@ class AndroidReminderRuntime implements ReminderTransport {
           database,
           rules,
           clock: () => now,
-          lookback: const Duration(minutes: 15),
+          lookback: _lateWindow,
         );
-        await ReminderScheduler(
-          this,
-        ).apply(plan, now: now, recoverRecent: true);
+        await ReminderScheduler(this).apply(
+          plan,
+          now: now,
+          recoverRecent: true,
+          lateWindow: _lateWindow,
+          elapsedEventWindow: _lateWindow,
+        );
         await _reconcileNotices(rules);
       } finally {
         await _channel.invokeMethod<void>('maintenance');
