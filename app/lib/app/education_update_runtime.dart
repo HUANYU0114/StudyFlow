@@ -26,6 +26,7 @@ final educationUpdateRevisionProvider = StateProvider<int>((ref) => 0);
 final educationUpdateRuntimeProvider = Provider<EducationUpdateRuntime>(
   (ref) => EducationUpdateRuntime(
     ref.watch(databaseProvider),
+    reuseWindowsSession: Platform.isWindows,
     clock: DateTime.now,
     noticeReady: () {
       if (Platform.isAndroid) ref.read(reminderRuntimeProvider).kick();
@@ -50,6 +51,7 @@ class EducationUpdateRuntime {
     this.clock,
     this.noticeReady,
     this.stageTimeout,
+    this.reuseWindowsSession = false,
   }) : _education = boundary ?? EducationBoundary();
 
   final StudyFlowDatabase database;
@@ -58,6 +60,7 @@ class EducationUpdateRuntime {
   final DateTime Function()? clock;
   final void Function()? noticeReady;
   final Duration? stageTimeout;
+  final bool reuseWindowsSession;
   static const androidSchedule = MethodChannel(
     'app.studyflow.mobile/education-schedule',
   );
@@ -243,12 +246,15 @@ class EducationUpdateRuntime {
             ? "触发 · 回到前台"
             : "触发 · 周期更新",
       );
-      if (_foreground) {
+      final openOfficialLogin =
+          _foreground &&
+          (!reuseWindowsSession || previous.failureKind == 'authentication');
+      if (openOfficialLogin) {
         await publish('authenticating', '已启动 · 官方登录');
         unawaited(refreshSchedule());
       }
       await waitUntilReadable();
-      if (_foreground) {
+      if (openOfficialLogin) {
         late final String login;
         _officialWindow = true;
         try {
@@ -282,27 +288,26 @@ class EducationUpdateRuntime {
           return status;
         }
       } else {
-        status.add('Windows 驻留 · 检查现有官方会话');
+        status.add(
+          _foreground ? 'Windows · 检查现有官方会话' : 'Windows 驻留 · 检查现有官方会话',
+        );
       }
       await publish('refreshing', '刷新教务连接 · 已开始');
       await waitUntilReadable();
       final selected = await updates.scopes();
       final termCatalog = await wait(
-        _education.readTerms(
-          cancelled: stopReader,
-          session: EducationReadSession(runtimeOwnsCancellation: true),
-        ),
+        _education.readTerms(cancelled: stopReader, session: session),
         const Duration(minutes: 4),
       );
       if (cancelled()) return [...status, '已停止本次更新。'];
       final terms = termCatalog.terms;
       final result = termCatalog.result;
-      final connected =
+      final catalogRead =
           (terms.isNotEmpty || result.available) &&
           !result.stopsCollection &&
           !result.transportFailure;
-      status.add('刷新登录状态 · ${connected ? '教务已连接' : result.message}');
-      if (!connected) {
+      status.add('学期目录 · ${catalogRead ? '读取完成' : result.message}');
+      if (!catalogRead) {
         await updates.observed(result, now);
         status.addAll(selected.map((kind) => '${kind.label} · 未执行'));
         return status;

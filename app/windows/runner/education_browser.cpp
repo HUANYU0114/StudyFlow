@@ -23,6 +23,7 @@ using Reply = flutter::MethodResult<Value>;
 constexpr wchar_t kPortal[] = L"https://ecampus.nwpu.edu.cn/";
 constexpr wchar_t kSso[] = L"https://jwxt.nwpu.edu.cn/student/sso-login";
 constexpr wchar_t kSchool[] = L"jwxt.nwpu.edu.cn";
+constexpr wchar_t kSchoolHome[] = L"https://jwxt.nwpu.edu.cn/student/home";
 constexpr wchar_t kWindowClass[] = L"StudyFlowEducationWindow";
 
 std::wstring Wide(const std::string& text) {
@@ -312,6 +313,8 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
   void CompleteLoad(const std::string& status, const char* reason = nullptr,
                     int code = 0, const char* phase = nullptr) {
     reader_status = status;
+    if (status == "unauthenticated" || status == "authentication_required")
+      session = "authentication";
     if (auto reply = std::move(load_reply)) {
       if (!reason) {
         reply->Success(Value(status));
@@ -334,19 +337,24 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
   }
 
   void Load(const std::wstring& route, const std::wstring& observer, std::shared_ptr<Reply> reply,
-            bool reuse_portal = false) {
+            bool reuse_portal, bool course_shell) {
     if (route != L"/student/for-std/course-table" &&
         route != L"/student/for-std/exam-arrange" &&
         route != L"/student/for-std/grade/sheet/") {
       reply->Success(Value("wrong_page"));
       return;
     }
-    const auto portal_stage = std::make_shared<int>(reuse_portal ? 1 : 0);
+    // Both controllers use the same environment and default profile. Once SSO
+    // confirmed that session, navigate to the enrolled student's official page
+    // using it. A login redirect or 401/419 invalidates this confirmation.
+    const auto portal_stage = std::make_shared<int>(reuse_portal && session != "ready" ? 1 : 0);
+    const bool open_shell = course_shell && route == L"/student/for-std/course-table";
+    const std::wstring target = open_shell ? kSchoolHome : L"https://jwxt.nwpu.edu.cn" + route;
     CloseReader();
     reader_status = "loading";
     load_reply = reply;
     const auto weak = weak_from_this();
-    EnsureEnvironment([weak, reply, route, observer, portal_stage](HRESULT result) {
+    EnsureEnvironment([weak, reply, target, observer, portal_stage, open_shell](HRESULT result) {
       const auto state = weak.lock();
       if (!state || state->load_reply != reply) return;
       if (FAILED(result)) { state->CompleteLoad("navigation_error"); return; }
@@ -381,7 +389,7 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
             location.host == L"ecampus.nwpu.edu.cn" ? "unauthenticated" : "wrong_page");
         return false;
       };
-      state->reader->navigation_done = [weak, reader_view, portal_stage, route, continue_from_portal](ICoreWebView2* sender,
+      state->reader->navigation_done = [weak, reader_view, portal_stage, target, open_shell, continue_from_portal](ICoreWebView2* sender,
                                              ICoreWebView2NavigationCompletedEventArgs* args) {
         const auto active = weak.lock();
         if (!active || !active->reader_started || active->reader != reader_view.lock() ||
@@ -417,7 +425,7 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
           if (continue_from_portal(sender, location)) return;
           ComPtr<ICoreWebView2> current_view(sender);
           const auto recognize = Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-            [weak, reader_view, current_view, portal_stage, route, location, phase](HRESULT hr, LPCWSTR value) -> HRESULT {
+            [weak, reader_view, current_view, portal_stage, target, open_shell, location, phase](HRESULT hr, LPCWSTR value) -> HRESULT {
               const auto active = weak.lock();
               if (FAILED(hr) || !value || !active || !active->load_reply ||
                   active->reader != reader_view.lock() || active->reader_status != "loading") return S_OK;
@@ -431,8 +439,11 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
               else if (wcscmp(value, L"\"restricted\"") == 0)
                 active->CompleteLoad("restricted", "page", 0, phase);
               else if (*portal_stage == 2 && location.host == kSchool && wcscmp(value, L"\"ready\"") == 0) {
+                active->session = "ready";
                 *portal_stage = 3;
-                if (FAILED(current_view->Navigate((L"https://jwxt.nwpu.edu.cn" + route).c_str())))
+                if (open_shell && location.path == L"/student/home")
+                  active->CompleteLoad("loaded");
+                else if (FAILED(current_view->Navigate(target.c_str())))
                   active->CompleteLoad("navigation_error");
               }
               return S_OK;
@@ -452,16 +463,16 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
         }
       };
       state->reader->Create(state->owner, state->environment.Get(), false, false,
-        [weak, reply, route, observer, portal_stage](HRESULT hr) {
+        [weak, reply, target, observer, portal_stage](HRESULT hr) {
           const auto active = weak.lock();
           if (!active || active->load_reply != reply || !active->reader) return;
           if (FAILED(hr)) { active->CompleteLoad("navigation_error"); return; }
-          const auto navigate = [weak, reply, route, portal_stage] {
+          const auto navigate = [weak, reply, target, portal_stage] {
             const auto current = weak.lock();
             if (!current || current->load_reply != reply || !current->reader || !current->reader->core)
               return;
             current->reader_started = true;
-            const auto url = *portal_stage == 1 ? std::wstring(kPortal) : L"https://jwxt.nwpu.edu.cn" + route;
+            const auto url = *portal_stage == 1 ? std::wstring(kPortal) : target;
             if (FAILED(current->reader->core->Navigate(url.c_str())))
               current->CompleteLoad("navigation_error");
           };
@@ -768,7 +779,9 @@ EducationBrowser::EducationBrowser(HWND parent, flutter::BinaryMessenger* messen
           };
           const auto flag = args->find(Value("reusePortal"));
           const auto* reuse = flag == args->end() ? nullptr : std::get_if<bool>(&flag->second);
-          state->Load(text("route"), text("observer"), reply, reuse && *reuse);
+          const auto shell_flag = args->find(Value("courseShell"));
+          const auto* shell = shell_flag == args->end() ? nullptr : std::get_if<bool>(&shell_flag->second);
+          state->Load(text("route"), text("observer"), reply, reuse && *reuse, shell && *shell);
         } else if (const auto* value = std::get_if<std::string>(call.arguments())) {
           state->Evaluate(Wide(*value), reply);
         } else {

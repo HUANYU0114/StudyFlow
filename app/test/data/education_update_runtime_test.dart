@@ -443,7 +443,7 @@ void main() {
   );
 
   test(
-    'cold start, periodic, resume and immediate updates enter the portal first',
+    'each trigger enters the portal once, then reuses that read session',
     () async {
       final database = StudyFlowDatabase(NativeDatabase.memory());
       addTearDown(database.close);
@@ -466,7 +466,8 @@ void main() {
             stages.add('回调');
             return loginReply;
           case 'loadEducation':
-            expect(call.arguments['reusePortal'], true);
+            expect(stages.last, anyOf('回调', '刷新'));
+            expect(call.arguments['reusePortal'] == true, stages.last == '回调');
             return 'loaded';
           case 'evalEducation':
             if ((call.arguments as String).endsWith(', "terms", null)')) {

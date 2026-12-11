@@ -51,6 +51,18 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
     const active = pages.find(candidate => candidate.document.querySelector(
         kind === "grades" ? "form, select, table" : kind === "exams" ? "#exams" : ".courseTable, select",
     )) ?? pages[0];
+    if (!active && kind === "schedule" && location.pathname === "/student/home") {
+        // The official home opens this link as a tab with its timetable iframe.
+        // A catalogue loaded outside that tab does not establish timetable coverage.
+        const opened = Symbol.for("StudyFlow.openedOfficialTimetable");
+        const links = [...document.querySelectorAll("a[href]")]
+            .filter(link => link.getClientRects().length && link.origin === origin &&
+                link.pathname.replace(/\/$/, "") === paths.schedule);
+        if (!window[opened] && links.length) {
+            window[opened] = true;
+            links[0].click();
+        }
+    }
     if (!active) return result("awaiting_route");
     const doc = active.document;
     if (doc.readyState === "loading") return result("loading", active);
@@ -148,8 +160,9 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
     }
     const target = allGrades ? allOption?.id : termId;
 
-    const root = () => doc.querySelector(kind === "schedule" ? "table.courseTable" :
-        kind === "exams" ? "table#exams" : "table");
+    const root = () => kind === "schedule"
+        ? pages.map(frame => frame.document.querySelector("table.courseTable")).find(Boolean)
+        : doc.querySelector(kind === "exams" ? "table#exams" : "table");
     const key = Symbol.for("StudyFlow.educationPageRequest");
     const run = active[key] ??= { kind, termId, changedAt: 0, before: "", query: false, startedAt: Date.now() };
     gradeAction = run.gradeAction;
@@ -188,13 +201,15 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
         return result("awaiting_data", active);
     const current = root();
     const changed = !run.changedAt || !!current && current.innerText !== run.before;
-    if ((kind === "grades" || !changed || !current) && !run.query) {
+    const scheduleNotReady = kind === "schedule" && !["ok", "partial", "empty"].includes(data.status);
+    if ((kind === "grades" || !changed || !current || scheduleNotReady) && !run.query) {
         const wrapper = control?.form ?? doc;
         const selector = androidGrades && kind === "grades"
             ? 'button, input[type=submit], input[type=button], a[role=button], a.btn'
             : 'button, input[type=submit], input[type=button]';
         const queryLabel = androidGrades && kind === "grades"
-            ? /^(查询|搜索|检索|查询成绩|成绩查询)$/ : /^(查询|搜索|检索)$/;
+            ? /^(查询|搜索|检索|查询成绩|成绩查询)$/
+            : kind === "schedule" ? /^(查询|搜索|检索|查询课表|课表查询)$/ : /^(查询|搜索|检索)$/;
         const buttons = [...wrapper.querySelectorAll(selector)]
             .filter(button => shown(button) && !button.disabled &&
                 queryLabel.test((button.innerText || button.value || "").trim()) &&
@@ -242,9 +257,19 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
         !current?.closest('[aria-busy=true]'))
         return result("empty", active, { ...response, termScoped: true });
     if (catalogOnly && (!changed || current?.closest('[aria-busy=true]') ||
-        !["ok", "partial"].includes(data.status) ||
-        !selectedScope))
-        return result("ok", active, response);
+        !["ok", "partial"].includes(data.status) || !selectedScope)) {
+        // The official catalogue response can precede the timetable. Do not
+        // finish the read while the timetable request or DOM is still settling.
+        const waiting = Date.now() - Math.max(run.startedAt, run.changedAt) < 5500;
+        return result(waiting ? "awaiting_data" : "partial", active, {
+            ...response,
+            scheduleEvidence: {
+                table: !!current,
+                cells: current?.querySelectorAll("td.td-content").length ?? 0,
+                query: run.query
+            }
+        });
+    }
     const examDetail = examDiagnostics && kind === "exams" ? { examTrace: data.examTrace } : {};
     if (!changed || current?.closest('[aria-busy=true]')) return result("awaiting_data", active, examDetail);
     if (!["ok", "empty", "partial"].includes(data.status))

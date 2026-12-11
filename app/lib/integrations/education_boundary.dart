@@ -69,8 +69,11 @@ class EducationPageResult {
     }
 
     final recognized = trace['recognized'] == true ? '已识别' : '未识别';
+    final coverage = body['scheduleEvidence'];
     return '课表采集 · 请求 ${count('requests')} 次，响应 ${count('responses')} 次，'
-        '观察器安装前完成 ${count('early')} 次，结构化排课$recognized。';
+        '观察器安装前完成 ${count('early')} 次，结构化排课$recognized。'
+        '${coverage is Map ? ' 官方课表表格${coverage['table'] == true ? '存在' : '未识别'}，'
+                  '查询控件${coverage['query'] == true ? '已触发' : '未触发'}。' : ''}';
   }
 
   String get message => switch (requiresManualAuthentication
@@ -144,7 +147,7 @@ class EducationReadSession {
   EducationReadSession({this.runtimeOwnsCancellation = false});
 
   final bool runtimeOwnsCancellation;
-  bool _verified = false;
+  bool _navigated = false;
   EducationPageResult? _interrupted;
   String? diagnostic;
 
@@ -159,8 +162,8 @@ class EducationReadSession {
     if (cancelled()) return const EducationPageResult('cancelled', stage: '导航');
     if (_interrupted case final result?) return result;
 
-    final startFromPortal = !_verified;
-    var result = await read(startFromPortal, () => _verified = true);
+    final startFromPortal = !_navigated;
+    var result = await read(startFromPortal, () => _navigated = true);
     if (cancelled()) return const EducationPageResult('cancelled', stage: '导航');
     if (result.needsLogin && !result.requiresManualAuthentication) {
       result = EducationPageResult(
@@ -170,11 +173,11 @@ class EducationReadSession {
       );
     }
     if (startFromPortal) {
-      diagnostic = _verified
-          ? '认证 · 官方门户 → SSO → 教务会话已确认'
+      diagnostic = _navigated
+          ? '导航 · 已进入官方教务业务页'
           : '认证 · 官方门户链路未完成 · ${result.message}';
     }
-    if (!_verified || result.stopsCollection) _interrupted = result;
+    if (!_navigated || result.stopsCollection) _interrupted = result;
     return result;
   }
 }
@@ -579,6 +582,7 @@ class EducationBoundary {
             'observer': observer,
             if (manualGrades) 'manualGrades': true,
             if (reusePortal) 'reusePortal': true,
+            if (kind == 'schedule' && Platform.isWindows) 'courseShell': true,
           })
           .timeout(
             Duration(
