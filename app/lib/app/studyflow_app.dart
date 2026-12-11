@@ -30,12 +30,14 @@ import '../ui/pages/prediction_page.dart';
 import '../ui/pages/item_editor.dart';
 import '../ui/pages/local_items_page.dart';
 import '../ui/pages/settings_page.dart';
+import '../ui/pages/about_page.dart';
 import '../ui/pages/today_page.dart';
 import 'providers.dart';
 import 'education_update_runtime.dart';
 import 'cloud_sync_runtime.dart';
 import 'widget_runtime.dart';
 import 'reminder_runtime.dart';
+import 'release_updates.dart';
 import 'windows_reminder_runtime.dart';
 
 class StudyFlowApp extends ConsumerStatefulWidget {
@@ -72,12 +74,18 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
   bool _changingDestination = false;
   late final _now = ValueNotifier(widget.clock());
   Timer? _minuteTimer;
+  bool _showingRelease = false;
 
   @override
   void initState() {
     super.initState();
     _sync = ref.read(cloudSyncRuntimeProvider);
     if (widget.widgetsEnabled && (Platform.isAndroid || Platform.isWindows)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(ref.read(releaseUpdatesProvider.notifier).check());
+        }
+      });
       final runtime = ref.read(widgetRuntimeProvider);
       _widgets = runtime;
       runtime.openItem = (target) {
@@ -151,6 +159,7 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
           });
           if (visible) {
             _now.value = widget.clock();
+            if (widget.widgetsEnabled) _queueReleaseAnnouncement();
           }
           if (visible || resident) _scheduleTick();
         }
@@ -161,6 +170,56 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
         return AppExitResponse.exit;
       },
     );
+  }
+
+  void _queueReleaseAnnouncement() {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final navigator = _navigator.currentState;
+      if (!mounted ||
+          !_visible ||
+          navigator == null ||
+          _showingRelease ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+        return;
+      }
+      final update = ref.read(releaseUpdatesProvider).update;
+      if (update == null) return;
+      _showingRelease = true;
+      try {
+        if (!await ref
+                .read(releaseUpdatesProvider.notifier)
+                .claimAnnouncement(update) ||
+            !mounted ||
+            !navigator.mounted) {
+          return;
+        }
+        final open = await showDialog<bool>(
+          context: navigator.context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text('学序 ${update.version} 已发布'),
+            content: const Text('可以在「关于学序」查看更新说明和下载地址。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('稍后'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('查看更新'),
+              ),
+            ],
+          ),
+        );
+        if (open == true && navigator.mounted) {
+          await navigator.push<void>(
+            MaterialPageRoute(builder: (_) => const AboutPage()),
+          );
+        }
+      } finally {
+        _showingRelease = false;
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   bool _isWindowsResident(AppLifecycleState? state) =>
@@ -234,6 +293,19 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
 
   @override
   Widget build(BuildContext context) {
+    final hasReleaseUpdate =
+        widget.widgetsEnabled &&
+        ref.watch(
+          releaseUpdatesProvider.select((state) => state.update != null),
+        );
+    if (widget.widgetsEnabled) {
+      ref.listen(
+        releaseUpdatesProvider.select((state) => state.update?.version),
+        (previous, next) {
+          if (next != null) _queueReleaseAnnouncement();
+        },
+      );
+    }
     final appearance =
         ref.watch(appearanceProvider).valueOrNull ?? const Appearance();
     final mode = switch (appearance.mode) {
@@ -282,6 +354,7 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
                               setState(() => _desktopExpanded = !expanded),
                           expanded: expanded,
                           glass: appearance.glass,
+                          hasReleaseUpdate: hasReleaseUpdate,
                         ),
                       ),
                       Expanded(child: child!),
@@ -316,6 +389,7 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
         builder: (context, now, _) => _AppScaffold(
           key: _shell,
           glass: appearance.glass,
+          hasReleaseUpdate: hasReleaseUpdate,
           now: now,
           clock: widget.clock,
           onDestinationChanged: (destination) =>
@@ -345,6 +419,7 @@ class _AppScaffold extends StatefulWidget {
   const _AppScaffold({
     super.key,
     required this.glass,
+    required this.hasReleaseUpdate,
     required this.now,
     required this.clock,
     required this.onDestinationChanged,
@@ -352,6 +427,7 @@ class _AppScaffold extends StatefulWidget {
 
   final ValueChanged<Destination> onDestinationChanged;
   final bool glass;
+  final bool hasReleaseUpdate;
   final DateTime now;
   final DateTime Function() clock;
 
@@ -725,6 +801,7 @@ class _AppScaffoldState extends State<_AppScaffold> {
                     selected: _destination,
                     onSelect: _navigate,
                     glass: glass,
+                    hasReleaseUpdate: widget.hasReleaseUpdate,
                   ),
                 ),
           body: SafeArea(

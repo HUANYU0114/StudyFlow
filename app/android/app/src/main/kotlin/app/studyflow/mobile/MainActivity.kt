@@ -1,6 +1,7 @@
 package app.studyflow.mobile
 
 import android.content.Intent
+import android.net.Uri
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -15,6 +16,7 @@ class MainActivity : FlutterActivity() {
     private var educationChannel: MethodChannel? = null
     private var syncStorage: MethodChannel? = null
     private var syncNetwork: SyncNetwork? = null
+    private var releaseLinks: MethodChannel? = null
 
     override fun onResume() {
         super.onResume()
@@ -24,6 +26,24 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        releaseLinks = MethodChannel(messenger, "app.studyflow.mobile/release-links")
+        releaseLinks?.setMethodCallHandler { call, reply ->
+            if (call.method != "open") {
+                reply.notImplemented()
+            } else {
+                val url = call.arguments as? String ?: ""
+                val releases = "https://github.com/HUANYU0114/StudyFlow/releases"
+                val allowed = url == releases || url.startsWith("$releases/tag/") ||
+                    url.startsWith("$releases/download/")
+                val opened = allowed && try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    true
+                } catch (_: RuntimeException) {
+                    false
+                }
+                reply.success(opened)
+            }
+        }
         reminderChannel = ReminderHost.bind(this,messenger,this)
         SyncJobHost.reminderUi = reminderChannel
         educationScheduleChannel = MethodChannel(messenger, "app.studyflow.mobile/education-schedule")
@@ -144,6 +164,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        releaseLinks?.setMethodCallHandler(null)
+        releaseLinks = null
         educationScheduleChannel?.setMethodCallHandler(null)
         educationScheduleChannel = null
         SyncJobHost.reminderUi = null

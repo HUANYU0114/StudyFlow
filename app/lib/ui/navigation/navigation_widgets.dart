@@ -10,11 +10,13 @@ class FloatingNavBar extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.glass,
+    this.hasReleaseUpdate = false,
   });
 
   final Destination selected;
   final ValueChanged<Destination> onSelect;
   final bool glass;
+  final bool hasReleaseUpdate;
 
   @override
   Widget build(BuildContext context) => GlassSurface(
@@ -36,6 +38,8 @@ class FloatingNavBar extends StatelessWidget {
                         Destination.academicChildren.contains(selected)),
                 onSelect: onSelect,
                 mobile: true,
+                hasUpdate:
+                    hasReleaseUpdate && destination == Destination.settings,
               ),
             ),
         ],
@@ -52,6 +56,7 @@ class DesktopNavigation extends StatelessWidget {
     required this.onToggle,
     required this.expanded,
     required this.glass,
+    this.hasReleaseUpdate = false,
   });
 
   final Destination selected;
@@ -59,6 +64,7 @@ class DesktopNavigation extends StatelessWidget {
   final VoidCallback onToggle;
   final bool expanded;
   final bool glass;
+  final bool hasReleaseUpdate;
 
   @override
   Widget build(BuildContext context) {
@@ -97,6 +103,8 @@ class DesktopNavigation extends StatelessWidget {
                           Destination.academicChildren.contains(selected)),
                   onSelect: onSelect,
                   expanded: expanded,
+                  hasUpdate:
+                      hasReleaseUpdate && destination == Destination.settings,
                 ),
             ],
           ),
@@ -113,6 +121,7 @@ class _DestinationButton extends StatelessWidget {
     required this.onSelect,
     this.mobile = false,
     this.expanded = true,
+    this.hasUpdate = false,
   });
 
   final Destination destination;
@@ -120,17 +129,19 @@ class _DestinationButton extends StatelessWidget {
   final ValueChanged<Destination> onSelect;
   final bool mobile;
   final bool expanded;
+  final bool hasUpdate;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.flow;
     final foreground = selected ? colors.accent : colors.muted;
     final title = destination.mobileLabel;
-    final icon = Icon(
+    final destinationIcon = Icon(
       destination.icon,
       color: foreground,
       size: mobile ? 21 : 20,
     );
+    final icon = hasUpdate ? Badge(child: destinationIcon) : destinationIcon;
     final label = Text(
       title,
       maxLines: mobile ? 1 : null,
@@ -145,7 +156,7 @@ class _DestinationButton extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: title,
+      label: hasUpdate ? '$title，有新版本' : title,
       excludeSemantics: true,
       onTap: () => onSelect(destination),
       child: Tooltip(

@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/release_updates.dart';
 import '../design/theme.dart';
 import 'about_page.dart';
 import 'appearance_settings_page.dart';
@@ -8,14 +10,17 @@ import 'business_backup_page.dart';
 import 'grades_page.dart';
 import 'settings_routes.dart';
 
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key, this.now});
 
   final DateTime? now;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final desktop = defaultTargetPlatform == TargetPlatform.windows;
+    final hasUpdate = ref.watch(
+      releaseUpdatesProvider.select((state) => state.update != null),
+    );
     void open(SettingsModule module) =>
         openSettingsModule(context, module, now: now);
     void push(String path, Widget page) => Navigator.of(context).push<void>(
@@ -53,7 +58,12 @@ class SettingsPage extends StatelessWidget {
       ('sync', '云同步', '空间、设备、冲突与恢复密钥', () => open(SettingsModule.sync)),
     ];
     final secondary = [
-      ('about', '关于学序', '产品信息与许可', () => push('about', const AboutPage())),
+      (
+        'about',
+        '关于学序',
+        hasUpdate ? '有新版本可下载' : '产品信息与许可',
+        () => push('about', const AboutPage()),
+      ),
 
       ('ai', 'AI 服务', '本机服务连接与识别能力', () => open(SettingsModule.ai)),
       ('data', '数据管理', '本地导入、业务备份与恢复', () => push('data', const _DataPage())),

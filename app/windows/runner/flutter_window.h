@@ -42,6 +42,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> sync_platform_;
   std::unique_ptr<AiImageInput> ai_image_input_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> widget_platform_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> release_links_;
   std::unique_ptr<class ShellReminder> shell_reminder_;
   bool open_hidden_ = false;
   bool open_minimized_ = false;

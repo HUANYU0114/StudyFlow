@@ -107,6 +107,21 @@ bool FlutterWindow::OnCreate() {
   education_host_ = std::make_unique<EducationHostAdapter>();
   storage_host_ = std::make_unique<LocalStorageHostAdapter>();
   auto* messenger = flutter_controller_->engine()->messenger();
+  release_links_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "app.studyflow.mobile/release-links",
+      &flutter::StandardMethodCodec::GetInstance());
+  release_links_->SetMethodCallHandler([this](const auto& call, auto reply) {
+    if (call.method_name() != "open") {
+      reply->NotImplemented();
+      return;
+    }
+    const auto* url = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+    const std::string releases = "https://github.com/HUANYU0114/StudyFlow/releases";
+    const bool allowed = url && (*url == releases || url->rfind(releases + "/tag/", 0) == 0 ||
+        url->rfind(releases + "/download/", 0) == 0);
+    reply->Success(flutter::EncodableValue(allowed && reinterpret_cast<INT_PTR>(
+        ShellExecuteA(GetHandle(), "open", url->c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32));
+  });
   sync_platform_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, "app.studyflow.mobile/sync-platform",
       &flutter::StandardMethodCodec::GetInstance());
@@ -193,6 +208,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  release_links_.reset();
   if (network_notification_) {
     CancelMibChangeNotify2(network_notification_);
     network_notification_ = nullptr;
