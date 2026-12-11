@@ -42,6 +42,86 @@ void main() {
   });
 
   test(
+    'independent DAV credentials survive a rejected peer and retry',
+    () async {
+      final endpoint = Uri.parse(
+        'http://127.0.0.1:${server.server.port}/private/',
+      );
+      final pcVault = _Vault();
+      final phoneVault = _Vault();
+      server.allowedAccounts = {'synthetic:safe', 'phone-qa:old-phone'};
+      final profile = await desktop.pair.create(
+        password: _password,
+        role: SyncDeviceRole.computer,
+      );
+      final pc = (await desktop.pair.resume())!;
+      await DavCredentials(
+        endpoint,
+        'synthetic',
+        'safe',
+      ).store(pcVault, profile.code);
+      await DavCredentials(
+        endpoint,
+        'phone-qa',
+        'old-phone',
+      ).store(phoneVault, profile.code);
+      final oldClient = _clientFrom(
+        (await DavCredentials.load(phoneVault, profile.code))!,
+      );
+      addTearDown(oldClient.close);
+      final pairing = SyncPairing(phone.core, phoneVault, oldClient);
+      final peer = await pairing.join(
+        profile: profile.code,
+        role: SyncDeviceRole.phone,
+        recoveryKey: profile.recoveryKey,
+      );
+      final phoneId = peer.device;
+      await phone.add('qa-phone-outbox');
+      await desktop.add('qa-pc-timeline');
+      server.allowedAccounts = {'synthetic:safe', 'phone-qa:new-phone'};
+      await pc.sync();
+      await expectLater(
+        peer.sync(),
+        throwsA(
+          isA<DavFailure>().having((failure) => failure.status, 'status', 401),
+        ),
+      );
+      expect(await phone.ids(), ['qa-phone-outbox']);
+      expect(await desktop.ids(), ['qa-pc-timeline']);
+
+      await DavCredentials(
+        endpoint,
+        'phone-qa',
+        'new-phone',
+      ).store(phoneVault, profile.code);
+      expect(
+        (await DavCredentials.load(pcVault, profile.code))!.password,
+        'safe',
+      );
+      final newClient = _clientFrom(
+        (await DavCredentials.load(phoneVault, profile.code))!,
+      );
+      addTearDown(newClient.close);
+      final recovered = (await SyncPairing(
+        phone.core,
+        phoneVault,
+        newClient,
+      ).resume())!;
+      expect(recovered.device, phoneId);
+      await recovered.sync();
+      await pc.sync();
+      expect(
+        await phone.ids(),
+        unorderedEquals(['qa-phone-outbox', 'qa-pc-timeline']),
+      );
+      expect(
+        await desktop.ids(),
+        unorderedEquals(['qa-phone-outbox', 'qa-pc-timeline']),
+      );
+    },
+  );
+
+  test(
     'encrypted notification history and read state converge without business changes',
     () async {
       final profile = await phone.pair.create(
@@ -938,6 +1018,13 @@ _Device _device(_Dav server) {
   return value;
 }
 
+DavClient _clientFrom(DavCredentials credentials) => DavClient(
+  credentials.endpoint,
+  credentials.username,
+  credentials.password,
+  allowLoopbackHttp: true,
+);
+
 class _Device {
   _Device(_Dav server)
     : dav = DavClient(
@@ -1023,12 +1110,23 @@ class _Dav {
   String? failCasPath;
   String? corruptNext;
   bool loseBatchResponse = false;
+  Set<String>? allowedAccounts;
 
   Future<void> _handle(HttpRequest req) async {
     final response = req.response;
     final path = req.uri.path;
     final input = BytesBuilder();
     await req.forEach(input.add);
+    if (allowedAccounts case final accounts?) {
+      final header = req.headers.value(HttpHeaders.authorizationHeader);
+      if (!accounts.any(
+        (account) => header == 'Basic ${base64.encode(utf8.encode(account))}',
+      )) {
+        response.statusCode = HttpStatus.unauthorized;
+        await response.close();
+        return;
+      }
+    }
     if (req.headers.value('if-none-match') case final String value) {
       ifNoneMatch.add(value);
     }
