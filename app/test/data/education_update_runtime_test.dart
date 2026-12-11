@@ -43,6 +43,8 @@ class _Boundary extends EducationBoundary {
   var restricted = false;
   var restrictGrades = false;
   var missingTerm = false;
+  String? explicitCurrent;
+  final collectedTerms = <String>[];
   var gradeReads = 0;
   EducationPageResult scheduleResult = const EducationPageResult(
     'empty',
@@ -84,7 +86,11 @@ class _Boundary extends EducationBoundary {
     return (
       terms: [term],
       selected: term.termId,
-      result: const EducationPageResult('ok', stage: '读取'),
+      result: EducationPageResult(
+        'ok',
+        stage: '读取',
+        body: {'currentTermId': explicitCurrent},
+      ),
     );
   }
 
@@ -96,6 +102,7 @@ class _Boundary extends EducationBoundary {
     bool examDiagnostics = false,
     EducationReadSession? session,
   }) async {
+    collectedTerms.add(termId);
     if (kind == EducationDataset.schedule) {
       return scheduleResult;
     }
@@ -174,6 +181,35 @@ class _PausedLogin extends _Boundary {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'Windows automatic update reuses the session and skips an out-of-date default term',
+    () async {
+      final database = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final boundary = _Boundary();
+      final updates = EducationUpdateRepository(database);
+      final runtime = EducationUpdateRuntime(
+        database,
+        boundary: boundary,
+        reuseWindowsSession: true,
+        changed: () {},
+      )..setForeground(true);
+      await updates.configure(true, 1, datasets: {EducationDataset.schedule});
+      await updates.authenticated();
+      final outside = DateTime(2027, 3, 1, 9);
+      final report = await runtime.run(outside, immediate: true);
+      expect(report.join(), contains('无法确认官方当前学期'));
+      expect(boundary.collectedTerms, isEmpty);
+      expect(boundary.officialLogins, 0);
+      boundary.explicitCurrent = term.termId;
+      await runtime.run(
+        outside.add(const Duration(minutes: 40)),
+        immediate: true,
+      );
+      expect(boundary.collectedTerms, [term.termId]);
+      expect(boundary.officialLogins, 0);
+    },
+  );
   test(
     'resident Windows uses the existing session and reports expiry without signing in',
     () async {

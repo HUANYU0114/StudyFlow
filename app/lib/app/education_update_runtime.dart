@@ -314,20 +314,23 @@ class EducationUpdateRuntime {
       }
       await updates.authenticated(now: now);
       final today = civilDay(now);
+      final currentId = termCatalog.result.body['currentTermId'];
+      final dateMatches = terms.where(
+        (term) =>
+            !today.isBefore(term.startDate) && !today.isAfter(term.endDate),
+      );
       final term =
-          terms
-              .where(
-                (term) =>
-                    !today.isBefore(term.startDate) &&
-                    !today.isAfter(term.endDate),
-              )
-              .firstOrNull ??
-          terms
+          terms.where((term) => term.termId == currentId).firstOrNull ??
+          dateMatches
               .where((term) => term.termId == termCatalog.selected)
-              .firstOrNull;
+              .firstOrNull ??
+          dateMatches.singleOrNull;
       if (term == null &&
           selected.any((kind) => kind != EducationDataset.grades)) {
-        const failure = EducationPageResult('term_unavailable', stage: '读取');
+        const failure = EducationPageResult(
+          'current_term_unavailable',
+          stage: '读取',
+        );
         await updates.observed(failure, now);
         status.add(failure.message);
       }

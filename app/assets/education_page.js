@@ -71,7 +71,17 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
         .some(text => restriction.test((text ?? "").trim().slice(0, 200))))
         return result("restricted", active, { reason: "page", phase: "business" });
 
-    const semesterScript = [...doc.scripts].map(script => script.textContent)
+    const liveSemesters = Array.isArray(active.semesters) && active.semesters.length <= 500
+        ? active.semesters : null;
+    const semesterFields = ["id", "code", "nameZh", "name", "startDate", "endDate"];
+    const liveSemesterScript = liveSemesters?.length ? "var semesters = " + JSON.stringify(
+        liveSemesters.filter(term => term && typeof term === "object")
+            .map(term => Object.fromEntries(semesterFields
+                .filter(key => typeof term[key] === "string" && term[key].length <= 160 || typeof term[key] === "number")
+                .map(key => [key, term[key]])))
+    ) + ";" : null;
+    const semesterScript = (liveSemesterScript?.length <= 160000 ? liveSemesterScript : null) ??
+        [...doc.scripts].map(script => script.textContent)
         .map(text => text.match(/(?:var|const|let)\s+semesters\s*=\s*(?:JSON\.parse\(\s*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\s*\)|\[[\s\S]*?\]\s*;)/)?.[0])
         .find(text => text && text.length <= 160000);
     const shown = element => !!element?.getClientRects().length &&
@@ -84,9 +94,21 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
                 /20\d{2}.*20\d{2}|20\d{2}年?[春秋夏冬]|第[一二三四12]学期/.test(option.textContent))
         ));
     const semesterSelect = semesterSelects.length === 1 ? semesterSelects[0] : null;
+    // The official tool can replace its select with Selectize and hide the original control.
+    const official = kind === "exams" ? null :
+        doc.querySelector("#allSemesters, #semesterId, select[name=semesterId], select[name=semester]");
+    const selectize = official?.selectize;
+    const selection = () => String(selectize?.getValue?.() ?? official?.value ??
+        semesterSelect?.value ?? "");
     if (kind === "terms") {
+        const explicit = doc.querySelector("[data-current-semester-id]")?.getAttribute("data-current-semester-id");
+        const current = liveSemesters?.filter(term => term?.isCurrent === true) ?? [];
+        const currentTermId = String(explicit || (current.length === 1 ? current[0].id : ""));
         return semesterScript
-            ? result("ok", active, { semesterScript, termId: semesterSelect?.value ?? null })
+            ? result("ok", active, {
+                semesterScript, termId: /^\d{1,12}$/.test(selection()) ? selection() : null,
+                currentTermId: /^\d{1,12}$/.test(currentTermId) ? currentTermId : null
+            })
             : result("awaiting_data", active);
     }
     const allGrades = kind === "grades" && termId === null;
@@ -106,12 +128,6 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
         return result(response.status, active, response);
     if (response.status === "loading") return result("loading", active);
 
-    // Schedule and grade pages can expose an official Selectize control with a hidden select.
-    const official = kind === "exams" ? null :
-        doc.querySelector("#allSemesters, #semesterId, select[name=semesterId], select[name=semester]");
-    const selectize = official?.selectize;
-    const selection = () => String(selectize?.getValue?.() ?? official?.value ??
-        semesterSelect?.value ?? "");
     const control = selectize ? official : semesterSelect;
     if (androidGrades && manualGrades && kind === "grades") {
         gradeAction = "manual";

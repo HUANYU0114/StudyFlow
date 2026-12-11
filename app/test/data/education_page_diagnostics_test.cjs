@@ -41,3 +41,55 @@ test('term reader distinguishes official error pages from normal notices', () =>
   assert.equal(read(synthetic({ body: '公告：若出现访问受限，请联系教务处。', semesters: true })).status, 'ok');
   assert.equal(read(synthetic()).status, 'awaiting_data');
 });
+
+test('runtime semester metadata carries the official current term separately from selection', () => {
+  const context = synthetic();
+  context.window.semesters = [
+    { id: 21, code: '2026-2027-1', startDate: '2026-09-07', endDate: '2027-01-15', isCurrent: true },
+    { id: 19, code: '2025-2026-2', startDate: '2026-03-02', endDate: '2026-07-10' },
+  ];
+  const original = context.document.querySelector;
+  context.document.querySelector = selector => selector.startsWith('#allSemesters')
+    ? { selectize: { getValue: () => '19' } } : original(selector);
+  const result = vm.runInNewContext(`(${page})(() => ({}), "terms", null)`, context);
+  assert.equal(result.status, 'ok');
+  assert.equal(result.termId, '19');
+  assert.equal(result.currentTermId, '21');
+  assert.match(result.semesterScript, /"id":21/);
+  assert.match(result.semesterScript, /"id":19/);
+});
+
+test('catalogue before timetable stays pending, then reports partial coverage', () => {
+  const context = synthetic();
+  context.document.querySelector = selector => selector.startsWith('#allSemesters') ? { value: '21' } : null;
+  context.collector = operation => operation === 'scheduleResponse'
+    ? { status: 'ok', structured: { lessons: [{ nameZh: 'Fixture' }] } }
+    : { status: 'unrecognized_page' };
+  let now = 20_000;
+  context.Date = { now: () => now };
+  const read = () => vm.runInNewContext(`(${page})(collector, "schedule", "21")`, context);
+  assert.equal(read().status, 'awaiting_data');
+  now += 2_000;
+  assert.equal(read().status, 'awaiting_data');
+  now += 4_000;
+  const fallback = read();
+  assert.equal(fallback.status, 'partial');
+  assert.equal(fallback.structured.lessons.length, 1);
+});
+
+test('the official home opens its timetable tab once through the existing link', () => {
+  const context = synthetic();
+  context.location.pathname = '/student/home';
+  let clicks = 0;
+  const links = [
+    { origin: 'https://example.invalid', pathname: '/student/for-std/course-table',
+      getClientRects: () => [1], click: () => assert.fail('Must stay on the official site') },
+    { origin: context.location.origin, pathname: '/student/for-std/course-table',
+      getClientRects: () => [1], click: () => clicks++ },
+  ];
+  context.document.querySelectorAll = selector => selector === 'a[href]' ? links : [];
+  const read = () => vm.runInNewContext(`(${page})(() => ({}), "schedule", "21")`, context);
+  assert.equal(read().status, 'awaiting_route');
+  assert.equal(read().status, 'awaiting_route');
+  assert.equal(clicks, 1);
+});
