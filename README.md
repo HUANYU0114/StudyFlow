@@ -1,6 +1,6 @@
 # 学序 StudyFlow
 
-学序是一款面向学生的学业日程工具，在 Android 和 Windows 上管理课程、考试、待办与成绩。数据默认存放在本地，两端可以各自使用，也可以通过已有的 WebDAV 服务加密同步，无需为学序自建中心服务器。首次公开发行版本为 **v0.8.10**，应用内版本为 **0.8.10+8011**。
+学序是一款面向学生的学业日程工具，在 Android 和 Windows 上管理课程、考试、待办与成绩。数据默认存放在本地，两端可以各自使用，也可以通过已有的 WebDAV 服务加密同步。当前正式版为 **v0.9.0**，应用内版本为 **0.9.0+9001**。
 
 ## 功能与平台
 
@@ -25,10 +25,10 @@
 
 ## 安装与使用
 
-- 发布后可在本仓库 **Releases** 下载 Android ARM64 APK、Windows x64 安装程序及便携 ZIP，并核对 `SHA256SUMS.txt`。
-- Windows 安装程序部署到当前用户的 `Programs\StudyFlow`，保留旧程序目录和学业数据。安装前请从托盘完全退出学序。首次安装或升级后可从安装目录运行 `studyflow.exe`。
-- Windows 版完整解压后运行 `studyflow.exe`。该 EXE 未做 Authenticode 签名。教务登录窗口需要 Microsoft Edge WebView2 Runtime。替换旧目录前，先从旧版本托盘退出学序，并备份本地数据。
-- Android 公开版使用独立包名 `app.studyflow.publicrelease` 和专用签名。私人开发版可以保留。公开版启动后有独立的数据和登录会话，可使用应用内备份迁移所需记录。自行构建请参阅[构建说明](docs/BUILD.md)。
+[Android ARM64 APK](https://github.com/HUANYU0114/StudyFlow/releases/download/v0.9.0/StudyFlow-Android-arm64-0.9.0%2B9001.apk) · [Windows x64 安装程序](https://github.com/HUANYU0114/StudyFlow/releases/download/v0.9.0/StudyFlow-Windows-x64-0.9.0%2B9001-Setup.exe) · [SHA-256 校验文件](https://github.com/HUANYU0114/StudyFlow/releases/download/v0.9.0/SHA256SUMS.txt) · [发行说明](https://github.com/HUANYU0114/StudyFlow/releases/tag/v0.9.0)
+
+- Android 公开版沿用 `app.studyflow.publicrelease` 和公开 8011 签名，可直接覆盖升级并保留原有业务数据。私人开发版可独立保留。
+- Windows 从托盘完全退出旧版后运行安装程序。程序更新到当前用户的 `%LOCALAPPDATA%\Programs\StudyFlow`，原有学业数据和旧程序目录会保留。安装程序未做 Authenticode 签名，教务登录需要 Microsoft Edge WebView2 Runtime。
 - 未连接教务时也可正常使用手动课程、考试与待办。导入、同步和 AI 分别在设置中启用。事项提醒需要系统通知许可，具体到达时间还取决于系统的渠道与闹钟设置。
 - 在「设置 → 关于学序」可查看应用版本、检查 GitHub 正式发行并打开下载链接。启动时最多每 24 小时自动检查一次。安装更新由用户操作。
 

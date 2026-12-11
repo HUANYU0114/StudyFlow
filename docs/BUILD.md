@@ -1,6 +1,6 @@
-# 从源码构建学序 0.8.10
+# 从源码构建学序 0.9.0
 
-当前源码对应应用版本 `0.8.10+8011`。以下 PowerShell 示例从仓库根目录执行。依赖来自上游官方发行渠道。源码与版本输入可固定，构建环境、调试符号和独立签名会影响二进制哈希。
+当前源码对应应用版本 `0.9.0+9001`。以下 PowerShell 示例从仓库根目录执行。依赖来自上游官方发行渠道。源码与版本输入可固定，构建环境、调试符号和独立签名会影响二进制哈希。
 
 ## 准备工作
 
@@ -37,7 +37,7 @@ Set-Location ..
 ```powershell
 Set-Location app
 flutter build apk --release --target-platform android-arm64 `
-  --dart-define=STUDYFLOW_RELEASE_VERSION=0.8.10+8011 `
+  --dart-define=STUDYFLOW_RELEASE_VERSION=0.9.0+9001 `
   "--dart-define=STUDYFLOW_BUILD_COMMIT=$revision"
 Set-Location ..
 ```
@@ -53,7 +53,7 @@ $env:STUDYFLOW_WEBVIEW2_SDK = 'C:/dependencies/webview2-1.0.3537.50'
 $symbols = Join-Path ([IO.Path]::GetTempPath()) 'studyflow-symbols'
 Set-Location app
 flutter build windows --release --split-debug-info=$symbols `
-  --dart-define=STUDYFLOW_RELEASE_VERSION=0.8.10+8011 `
+  --dart-define=STUDYFLOW_RELEASE_VERSION=0.9.0+9001 `
   "--dart-define=STUDYFLOW_BUILD_COMMIT=$revision"
 Set-Location ..
 
