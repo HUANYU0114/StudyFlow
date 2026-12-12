@@ -48,7 +48,40 @@ class EducationActivity : Activity() {
     private val direct by lazy { intent.getBooleanExtra("openOfficial", false) }
     private val restrictedViews = mutableSetOf<WebView>()
 
+    private val roomScript by lazy { intent.getStringExtra("roomScript") }
+    private val roomHost = "idle-classroom.nwpu.edu.cn"
+    private fun allowed(uri: Uri): Boolean {
+        if (roomScript == null) return trusted(uri)
+        if (uri.host != roomHost) return trusted(uri) && uri.host != "jwxt.nwpu.edu.cn"
+        return uri.scheme == "https" && uri.userInfo == null && uri.port in setOf(-1, 443) &&
+            (uri.path in setOf("/", "/ui", "/login/cas") || uri.path.orEmpty().startsWith("/ui/"))
+    }
+
+    private fun roomDone(value: String) {
+        if (isFinishing || isDestroyed) return
+        setResult(RESULT_OK, Intent().putExtra("roomResult", value))
+        finish()
+    }
+
+    private fun observeRoom(view: WebView, epoch: Int) {
+        val script = roomScript ?: return
+        if (script.isEmpty() || isFinishing || isDestroyed || epoch != navigation) return
+        val uri = view.url?.let(Uri::parse) ?: return
+        if (!allowed(uri) || uri.host != roomHost) return
+        fun later() { view.postDelayed({ observeRoom(view, epoch) }, 550) }
+        if (uri.path != "/ui/leisureClassroom") { later(); return }
+        view.evaluateJavascript(script) { raw ->
+            if (navigation != epoch || isFinishing || isDestroyed) return@evaluateJavascript
+            when {
+                raw == "null" -> later()
+                raw == null || raw.length > 200000 -> roomDone("invalid")
+                else -> roomDone(raw)
+            }
+        }
+    }
+
     override fun finish() {
+        if (roomScript != null) { super.finish(); return }
         if (status == "restricted") setResult(RESULT_CANCELED, Intent().putExtra("restricted", true))
         super.finish()
     }
@@ -95,7 +128,7 @@ class EducationActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         active = this
-        status = "unknown"
+        if (roomScript == null) status = "unknown"
 
         browser = WebView(this)
         val row = LinearLayout(this)
@@ -106,8 +139,14 @@ class EducationActivity : Activity() {
             })
         }
         button("返回") { finish() }
-        button("进入教务") { openEducation() }
-        button("认证状态") {
+        if (roomScript == null) button("进入教务") { openEducation() }
+        else button("回到翱翔门户") { browser.loadUrl(educationPortal) }
+        if (roomScript != null) button("进入空闲教室") {
+            if (browser.url?.let(Uri::parse)?.let(::educationPortalReady) == true) {
+                browser.loadUrl("https://idle-classroom.nwpu.edu.cn/ui/")
+            } else Toast.makeText(this, "请先登录翱翔门户", Toast.LENGTH_SHORT).show()
+        }
+        if (roomScript == null) button("认证状态") {
             AlertDialog.Builder(this).setMessage(qqState).setPositiveButton("确定", null).show()
         }
         val content = LinearLayout(this).apply {
@@ -172,20 +211,20 @@ class EducationActivity : Activity() {
                     return true
                 }
                 if (!request.isForMainFrame) return uri.scheme != "https"
-                if (trusted(uri) || (!main && uri.toString() == "about:blank")) return false
+                if (allowed(uri) || (!main && uri.toString() == "about:blank")) return false
                 return true
             }
 
             override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
                 val uri = Uri.parse(url)
-                if (!trusted(uri) && (main || url != "about:blank")) {
+                if (!allowed(uri) && (main || url != "about:blank")) {
                     view.stopLoading()
                     return
                 }
                 if (uri.host !in qqHosts && url != "about:blank") qqGesture = 0
                 navigation++
                 restrictedViews.remove(view)
-                if (main) {
+                if (main && roomScript == null) {
                     status = when (uri.host) {
                         "ecampus.nwpu.edu.cn" -> "portal"
                         "jwxt.nwpu.edu.cn" -> if (isLogin(uri)) "schoolExpired" else "school"
@@ -195,6 +234,17 @@ class EducationActivity : Activity() {
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (roomScript != null) {
+                    if (request.isForMainFrame || (request.url.host == roomHost &&
+                        request.url.path.orEmpty().startsWith("/api/idleclassroom/"))) {
+                        roomDone(when (response.statusCode) {
+                            403, 412, 429 -> "restricted"
+                            401, 419 -> "expired"
+                            else -> "network"
+                        })
+                    }
+                    return
+                }
                 if (!request.isForMainFrame) return
                 restrictedViews.add(view)
                 if (!main) return
@@ -206,6 +256,10 @@ class EducationActivity : Activity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (roomScript != null) {
+                    if (request.isForMainFrame) roomDone(if (error.errorCode == ERROR_TIMEOUT) "timeout" else "network")
+                    return
+                }
                 if (request.isForMainFrame) restrictedViews.add(view)
                 if (main && request.isForMainFrame && status != "restricted") status = "unknown"
             }
@@ -214,6 +268,10 @@ class EducationActivity : Activity() {
                 CookieManager.getInstance().flush()
                 if (isFinishing || url != view.url || view in restrictedViews) return
                 val uri = Uri.parse(url)
+                if (roomScript != null) {
+                    observeRoom(view, navigation)
+                    return
+                }
                 if (!trusted(uri)) return
                 if (main && educationPortalReady(uri) && !triedSso) {
                     openEducation()
@@ -235,12 +293,12 @@ class EducationActivity : Activity() {
         view.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
                 val source = view.url?.let(Uri::parse)
-                if (!isUserGesture || source == null || !trusted(source) || popups.size >= 2) return false
+                if (!isUserGesture || source == null || !allowed(source) || popups.size >= 2) return false
                 val popup = WebView(this@EducationActivity)
                 configure(popup, main = false, popupQqGesture =
                     if (source.host in qqHosts) SystemClock.elapsedRealtime() else 0)
                 val builder = AlertDialog.Builder(this@EducationActivity)
-                    .setTitle("学校门户")
+                    .setTitle(if (roomScript == null) "学校门户" else "空闲教室查询")
                     .setView(popup)
                     .setNegativeButton("关闭", null)
                 val dialog = builder.create()

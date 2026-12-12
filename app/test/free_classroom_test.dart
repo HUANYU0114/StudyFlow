@@ -1,0 +1,106 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:studyflow/domain/free_classroom.dart';
+import 'package:studyflow/ui/pages/free_classroom_page.dart';
+
+void main() {
+  const scope = (campus: '友谊校区', date: '2026-12-13');
+  final base = <String, Object>{
+    'campus': scope.campus,
+    'date': scope.date,
+    'building': '',
+    'fresh': true,
+    'generation': 2,
+    'status': 'ready',
+    'rows': [
+      {'name': '西馆XA103', 'mask': '0000110000111'},
+    ],
+  };
+  RoomSnapshot read(Map<String, Object> patch) =>
+      RoomSnapshot.parse(scope, 2, {...base, ...patch});
+  test('two observed day excerpts, clipped ranges and unknowns', () {
+    expect(const RoomRow('西馆XA103', '1111110000000').intervals(1, 13, 1), [
+      (first: 1, last: 6),
+    ]);
+    expect(read({}).filter(1, 13, 1).single.periods, [
+      (first: 5, last: 6),
+      (first: 11, last: 13),
+    ]);
+    expect(read({}).filter(6, 12, 2).single.periods, [(first: 11, last: 12)]);
+    expect(const RoomRow('A', '1?10000000001').intervals(1, 13, 1).length, 3);
+  });
+  test('reject stale and mismatched grids', () {
+    for (final patch in <Map<String, Object>>[
+      {'date': '2026-12-12'},
+      {'generation': 1},
+      {'campus': '长安校区'},
+      {'building': '诚字楼'},
+      {'fresh': false},
+    ]) {
+      expect(read(patch).status, RoomStatus.mismatch);
+    }
+  });
+  test('only accept explicit empty and complete rows', () {
+    for (final rows in [
+      [],
+      [
+        {'name': 'A', 'mask': '11'},
+      ],
+      [
+        {'name': 'A', 'mask': '111111111111X'},
+      ],
+      ...[
+        [...base['rows'] as List, ...base['rows'] as List],
+      ],
+    ]) {
+      expect(read({'rows': rows}).status, RoomStatus.invalid);
+    }
+    expect(read({'rows': [], 'status': 'empty'}).status, RoomStatus.invalid);
+    expect(
+      read({'rows': [], 'status': 'empty', 'explicit': true}).status,
+      RoomStatus.empty,
+    );
+    for (final s in [
+      RoomStatus.expired,
+      RoomStatus.restricted,
+      RoomStatus.cancelled,
+      RoomStatus.network,
+      RoomStatus.timeout,
+    ]) {
+      expect(read({'status': s.name}).status, s);
+    }
+  });
+  testWidgets('query, local sort and changing campus drops old data', (
+    tester,
+  ) async {
+    const channel = MethodChannel('app.studyflow.mobile/education');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final today = DateTime.now().toIso8601String().substring(0, 10);
+      expect(call.arguments, contains(today));
+      return jsonEncode({
+        ...base,
+        'date': today,
+        'generation': 1,
+        'rows': [
+          {'name': 'A', 'mask': '0000110000111'},
+          {'name': 'B', 'mask': '1111111111111'},
+        ],
+      });
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const MaterialApp(home: FreeClassroomPage()));
+    await tester.tap(find.text('查询空闲教室'));
+    await tester.pumpAndSettle();
+    expect(find.text('第5–6节、第11–13节'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('B')).dy,
+      lessThan(tester.getTopLeft(find.text('A')).dy),
+    );
+    await tester.tap(find.text('长安校区'));
+    await tester.pumpAndSettle();
+    expect(find.text('B'), findsNothing);
+  });
+}

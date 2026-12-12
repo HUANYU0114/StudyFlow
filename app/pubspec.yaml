@@ -34,4 +34,5 @@ flutter:
   assets:
     - assets/education_capture.js
     - assets/education_page.js
+    - assets/free_classroom.js
     - assets/brand/mark.png

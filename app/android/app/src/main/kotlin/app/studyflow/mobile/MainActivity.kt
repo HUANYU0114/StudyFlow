@@ -12,6 +12,7 @@ class MainActivity : FlutterActivity() {
     private var reminderChannel: MethodChannel? = null
     private var widgetChannel: MethodChannel? = null
     private var aiPhotoPicker: AiPhotoPicker? = null
+    private var roomActive = false
     private var authReply: MethodChannel.Result? = null
     private var educationChannel: MethodChannel? = null
     private var syncStorage: MethodChannel? = null
@@ -69,19 +70,26 @@ class MainActivity : FlutterActivity() {
         educationChannel = MethodChannel(messenger, "app.studyflow.mobile/education")
         educationChannel?.setMethodCallHandler { call, reply ->
             when (call.method) {
-                "authenticate", "openOfficial" -> {
+                "cancelRoom" -> {
+                    if (roomActive) finishActivity(3003)
+                    reply.success(null)
+                }
+                "authenticate", "openOfficial", "queryRoom" -> {
                     if (authReply != null) {
                         reply.error("busy", null, null)
                     } else {
-                        educationReader.close()
+                        roomActive = call.method == "queryRoom"
+                        if (!roomActive) educationReader.close()
                         authReply = reply
                         try {
                             startActivityForResult(
                                 Intent(this, EducationActivity::class.java)
+                                    .putExtra("roomScript", if (roomActive) call.arguments as String else null)
                                     .putExtra("openOfficial", call.method == "openOfficial"),
                                 3003,
                             )
                         } catch (_: RuntimeException) {
+                            roomActive = false
                             authReply = null
                             reply.error("education-unavailable", null, null)
                         }
@@ -159,6 +167,11 @@ class MainActivity : FlutterActivity() {
         if (requestCode == 3003) {
             val reply = authReply
             authReply = null
+            if (roomActive) {
+                roomActive = false
+                reply?.success(data?.getStringExtra("roomResult") ?: "cancelled")
+                return
+            }
             reply?.success(if (resultCode == RESULT_OK) "ready" else if (data?.getBooleanExtra("restricted", false) == true) "restricted" else "cancelled")
         }
     }

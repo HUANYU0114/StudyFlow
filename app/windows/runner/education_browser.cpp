@@ -60,7 +60,7 @@ constexpr wchar_t kEducationPageState[] = LR"JS((() => {
               return 'waiting';
             })())JS";
 
-Location TrustedLocation(const wchar_t* uri) {
+Location TrustedLocation(const wchar_t* uri, bool classroom = false) {
   if (!uri) return {};
   URL_COMPONENTS parts{};
   parts.dwStructSize = sizeof(parts);
@@ -72,6 +72,11 @@ Location TrustedLocation(const wchar_t* uri) {
       parts.nPort != INTERNET_DEFAULT_HTTPS_PORT ||
       parts.dwUserNameLength || parts.dwPasswordLength) return {};
   std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
+  if (classroom && host == L"idle-classroom.nwpu.edu.cn") {
+    std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
+    if (path == L"/" || path == L"/login/cas" || path == L"/ui" ||
+        path.rfind(L"/ui/", 0) == 0) return {host, path};
+  }
   for (const wchar_t* allowed : {L"ecampus.nwpu.edu.cn", L"uis.nwpu.edu.cn",
        kSchool, L"open.weixin.qq.com", L"graph.qq.com", L"xui.ptlogin2.qq.com",
        L"ssl.ptlogin2.qq.com", L"ptlogin2.qq.com", L"ui.ptlogin2.qq.com", L"aq.qq.com"}) {
@@ -90,6 +95,7 @@ struct View : std::enable_shared_from_this<View> {
   bool page_unavailable = true;
   uint64_t navigation = 0;
   UINT64 navigation_id = 0;
+  std::function<void()> classroom_tick;
   std::function<void()> continue_auth;
   std::function<bool(const Location&)> navigation_allowed;
   std::function<void(ICoreWebView2*)> same_document_navigation;
@@ -122,6 +128,9 @@ struct View : std::enable_shared_from_this<View> {
     }
     if (view) {
       switch (message) {
+        case WM_TIMER:
+          if (view->classroom_tick) view->classroom_tick();
+          return 0;
         case WM_SIZE: view->Resize(); return 0;
         case WM_COMMAND:
           if (LOWORD(wparam) == 1 && view->core) view->core->Navigate(kPortal);
@@ -218,8 +227,8 @@ struct View : std::enable_shared_from_this<View> {
           }
           LPWSTR uri = nullptr;
           args->get_Uri(&uri);
-          const auto location = TrustedLocation(uri);
           const auto view = weak.lock();
+          const auto location = TrustedLocation(uri, view && view->classroom_tick);
           const bool allowed = !view || !view->navigation_allowed || view->navigation_allowed(location);
           if (!allowed || (location.host.empty() && (!uri || wcscmp(uri, L"about:blank") != 0)))
             args->put_Cancel(TRUE);
@@ -559,6 +568,128 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
     reply->Success(Value("ready"));
   }
 
+  // One foreground window with the same environment, independent of jwxt state.
+  std::shared_ptr<View> classroom;
+  std::shared_ptr<View> room_popup;
+  std::shared_ptr<Reply> room_reply;
+  bool evaluating = false;
+
+  void EndRoom(const std::string& value) {
+    if (!room_reply) return;
+    auto reply = std::move(room_reply);
+    busy = false;
+    if (room_popup && room_popup->window) PostMessageW(room_popup->window, WM_CLOSE, 0, 0);
+    if (classroom->window) PostMessageW(classroom->window, WM_CLOSE, 0, 0);
+    reply->Success(Value(value));
+  }
+
+  void OpenRoom(const std::wstring& script, std::shared_ptr<Reply> reply) {
+    busy = true;
+    room_reply = reply;
+    evaluating = false;
+    room_popup.reset();
+    auto view = classroom = std::make_shared<View>();
+    const auto weak = weak_from_this();
+    view->closed = [weak, reply] {
+      if (auto state = weak.lock(); state && state->room_reply == reply)
+        state->EndRoom("cancelled");
+    };
+    view->navigation_allowed = [](const Location& loc) { return loc.host != kSchool; };
+    view->continue_auth = [weak, reply] {
+      auto state = weak.lock();
+      if (!state || state->room_reply != reply || !state->classroom->core) return;
+      LPWSTR source = nullptr;
+      state->classroom->core->get_Source(&source);
+      const bool portal = PortalReady(TrustedLocation(source));
+      CoTaskMemFree(source);
+      if (portal && !state->classroom->page_unavailable)
+        state->classroom->core->Navigate(L"https://idle-classroom.nwpu.edu.cn/ui/");
+    };
+    view->popup = [weak, reply](ICoreWebView2NewWindowRequestedEventArgs* args) {
+      auto state = weak.lock();
+      if (!state || state->room_reply != reply) return;
+      LPWSTR url = nullptr;
+      BOOL gesture = FALSE;
+      args->get_Uri(&url);
+      args->get_IsUserInitiated(&gesture);
+      const bool allowed = gesture && url && (wcscmp(url, L"about:blank") == 0 ||
+          !TrustedLocation(url, true).host.empty());
+      CoTaskMemFree(url);
+      if (!allowed || (state->room_popup && state->room_popup->window)) return;
+      ComPtr<ICoreWebView2Deferral> deferral;
+      if (FAILED(args->GetDeferral(&deferral))) return;
+      ComPtr<ICoreWebView2NewWindowRequestedEventArgs> original(args);
+      auto popup = state->room_popup = std::make_shared<View>();
+      popup->navigation_allowed = state->classroom->navigation_allowed;
+      popup->navigation_done = state->classroom->navigation_done;
+      popup->classroom_tick = state->classroom->classroom_tick;
+      popup->Create(state->classroom->window, state->environment.Get(), false, true,
+        [popup, original, deferral](HRESULT hr) {
+          if (SUCCEEDED(hr) && popup->core) original->put_NewWindow(popup->core.Get());
+          deferral->Complete();
+        });
+    };
+    view->navigation_done = [weak, reply](ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* args) {
+      auto state = weak.lock();
+      if (!state || state->room_reply != reply) return;
+      auto target = state->room_popup && state->room_popup->core.Get() == sender ?
+          state->room_popup : state->classroom;
+      if (!target->page_unavailable) return;
+      ComPtr<ICoreWebView2NavigationCompletedEventArgs> base(args);
+      ComPtr<ICoreWebView2NavigationCompletedEventArgs2> http;
+      int code = 0;
+      if (SUCCEEDED(base.As(&http))) http->get_HttpStatusCode(&code);
+      COREWEBVIEW2_WEB_ERROR_STATUS error{};
+      args->get_WebErrorStatus(&error);
+      if (error == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) return;
+      state->EndRoom(code == 403 || code == 412 || code == 429 ? "restricted" :
+        code == 401 || code == 419 ? "expired" :
+        error == COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT ? "timeout" : "network");
+    };
+    view->classroom_tick = [weak, script, reply] {
+      auto state = weak.lock();
+      if (!state || state->room_reply != reply || state->evaluating || script.empty()) return;
+      auto current = state->room_popup && state->room_popup->window ?
+          state->room_popup : state->classroom;
+      if (!current->core || current->page_unavailable) return;
+      LPWSTR uri = nullptr;
+      current->core->get_Source(&uri);
+      const auto loc = TrustedLocation(uri, true);
+      CoTaskMemFree(uri);
+      if (loc.host != L"idle-classroom.nwpu.edu.cn" || loc.path != L"/ui/leisureClassroom") return;
+      const auto generation = current->navigation;
+      state->evaluating = true;
+      const auto hr = current->core->ExecuteScript(script.c_str(),
+        Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+          [weak, reply, generation, current](HRESULT result, LPCWSTR raw) -> HRESULT {
+            auto active = weak.lock();
+            if (!active || active->room_reply != reply) return S_OK;
+            active->evaluating = false;
+            if (!current->core || current->navigation != generation) return S_OK;
+            if (FAILED(result) || !raw || wcslen(raw) > 200000) active->EndRoom("invalid");
+            else if (wcscmp(raw, L"null") != 0) active->EndRoom(Utf8FromUtf16(raw));
+            return S_OK;
+          }).Get());
+      if (FAILED(hr)) state->EndRoom("invalid");
+    };
+    EnsureEnvironment([weak, reply](HRESULT result) {
+      auto state = weak.lock();
+      if (!state || state->room_reply != reply) return;
+      if (FAILED(result)) { state->EndRoom("network"); return; }
+      state->classroom->Create(state->owner, state->environment.Get(), true, true,
+        [weak, reply](HRESULT hr) {
+          auto active = weak.lock();
+          if (!active || active->room_reply != reply) return;
+          if (FAILED(hr)) { active->EndRoom("network"); return; }
+          auto current = active->classroom;
+          SetWindowTextW(current->window, L"\u7ff1\u7fd4\u95e8\u6237 - \u8bf7\u6253\u5f00\u7a7a\u95f2\u6559\u5ba4\u67e5\u8be2");
+          SetWindowTextW(current->read, L"\u8fdb\u5165\u7a7a\u95f2\u6559\u5ba4");
+          SetTimer(current->window, 1, 550, nullptr);
+          current->core->Navigate(kPortal);
+        });
+    });
+  }
+
   void EnsureEnvironment(View::Ready done) {
     if (environment) { done(S_OK); return; }
     PWSTR local = nullptr;
@@ -753,6 +884,19 @@ EducationBrowser::EducationBrowser(HWND parent, flutter::BinaryMessenger* messen
     [weak](const flutter::MethodCall<Value>& call, std::unique_ptr<Reply> result) {
       const auto state = weak.lock();
       if (!state) { result->Error("unavailable"); return; }
+      if (call.method_name() == "cancelRoom") {
+        state->EndRoom("cancelled");
+        result->Success();
+        return;
+      }
+      if (call.method_name() == "queryRoom") {
+        auto script = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+        if (state->busy || !script || script->size() > 70000 || state->load_reply) {
+          result->Error("busy"); return;
+        }
+        state->OpenRoom(Wide(*script), std::shared_ptr<Reply>(std::move(result)));
+        return;
+      }
       if (call.method_name() == "session") { result->Success(Value(state->session)); return; }
       if (call.method_name() == "cancelOfficialLogin") {
         if (auto reply = std::move(state->auth_reply)) {
@@ -831,6 +975,8 @@ EducationBrowser::EducationBrowser(HWND parent, flutter::BinaryMessenger* messen
 EducationBrowser::~EducationBrowser() {
   state_->channel->SetMethodCallHandler(nullptr);
   state_->CloseReader();
+  if (state_->room_popup) state_->room_popup->Close();
+  if (state_->classroom) state_->classroom->Close();
   if (state_->popup_view) state_->popup_view->Close();
   if (state_->main_view) state_->main_view->Close();
 }

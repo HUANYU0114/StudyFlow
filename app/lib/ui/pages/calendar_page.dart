@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'free_classroom_page.dart';
 import '../../app/providers.dart';
 import '../../domain/academic.dart';
 import '../../domain/academic_projection.dart';
@@ -344,6 +345,11 @@ class UnifiedCalendarPageState extends ConsumerState<UnifiedCalendarPage> {
                   },
                   onJumpTerm: () => _jump(snapshot, 'term'),
                   onMenu: (value) => switch (value) {
+                    'room' => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => const FreeClassroomPage(),
+                      ),
+                    ),
                     'filter' => _showFilters(context, filters),
                     'unplaced' => _showEntries(unplaced, snapshot),
                     _ => _jump(snapshot, value),
@@ -1002,6 +1008,7 @@ class _CalendarToolbar extends StatelessWidget {
           onSelected: onMenu,
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'filter', child: Text('事项筛选')),
+            const PopupMenuItem(value: 'room', child: Text('空闲教室')),
             const PopupMenuItem(value: 'date', child: Text('跳转日期')),
             const PopupMenuItem(value: 'term', child: Text('跳转学期')),
             if (hasUnplaced)
