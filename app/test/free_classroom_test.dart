@@ -6,6 +6,15 @@ import 'package:studyflow/domain/free_classroom.dart';
 import 'package:studyflow/ui/pages/free_classroom_page.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() async {
+    rootBundle.evict('assets/free_classroom.js');
+    final bytes = await rootBundle.load('assets/free_classroom.js');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMessageHandler('flutter/assets', (message) async => bytes);
+    addTearDown(() => messenger.setMockMessageHandler('flutter/assets', null));
+  });
   const scope = (campus: '友谊校区', date: '2026-12-13');
   final base = <String, Object>{
     'campus': scope.campus,
@@ -72,6 +81,35 @@ void main() {
       expect(read({'status': s.name}).status, s);
     }
   });
+  test('follow the official campus only if it is recognized', () {
+    const auto = (campus: '', date: '2026-12-13');
+    expect(
+      RoomSnapshot.parse(auto, 2, {...base, 'campus': '长安校区'}).scope.campus,
+      '长安校区',
+    );
+    expect(
+      RoomSnapshot.parse(auto, 2, {...base, 'campus': '未知'}).status,
+      RoomStatus.mismatch,
+    );
+  });
+  testWidgets('restriction is visible with the affected site and HTTP status', (
+    tester,
+  ) async {
+    const channel = MethodChannel('app.studyflow.mobile/education');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async =>
+          jsonEncode({'status': 'restricted', 'site': 'service', 'code': 412}),
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const MaterialApp(home: FreeClassroomPage()));
+    await tester.tap(find.text('查询空闲教室'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.textContaining('教室服务 HTTP 412'), findsOneWidget);
+    expect(find.text('查询空闲教室'), findsOneWidget);
+  });
   testWidgets('query, local sort and changing campus drops old data', (
     tester,
   ) async {
@@ -93,14 +131,16 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(const MaterialApp(home: FreeClassroomPage()));
     await tester.tap(find.text('查询空闲教室'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('第5–6节、第11–13节'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('B')).dy,
       lessThan(tester.getTopLeft(find.text('A')).dy),
     );
     await tester.tap(find.text('长安校区'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('B'), findsNothing);
   });
 }

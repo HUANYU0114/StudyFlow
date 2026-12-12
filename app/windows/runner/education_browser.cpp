@@ -74,8 +74,8 @@ Location TrustedLocation(const wchar_t* uri, bool classroom = false) {
   std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
   if (classroom && host == L"idle-classroom.nwpu.edu.cn") {
     std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
-    if (path == L"/" || path == L"/login/cas" || path == L"/ui" ||
-        path.rfind(L"/ui/", 0) == 0) return {host, path};
+    // Navigation only. ExecuteScript is gated on the exact overview path.
+    return {host, path};
   }
   for (const wchar_t* allowed : {L"ecampus.nwpu.edu.cn", L"uis.nwpu.edu.cn",
        kSchool, L"open.weixin.qq.com", L"graph.qq.com", L"xui.ptlogin2.qq.com",
@@ -580,6 +580,8 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
     busy = false;
     if (room_popup && room_popup->window) PostMessageW(room_popup->window, WM_CLOSE, 0, 0);
     if (classroom->window) PostMessageW(classroom->window, WM_CLOSE, 0, 0);
+    if (IsIconic(owner)) ShowWindow(owner, SW_RESTORE);
+    SetForegroundWindow(owner);
     reply->Success(Value(value));
   }
 
@@ -642,8 +644,18 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
       COREWEBVIEW2_WEB_ERROR_STATUS error{};
       args->get_WebErrorStatus(&error);
       if (error == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) return;
-      state->EndRoom(code == 403 || code == 412 || code == 429 ? "restricted" :
-        code == 401 || code == 419 ? "expired" :
+      if (code == 403 || code == 412 || code == 429) {
+        LPWSTR source = nullptr;
+        sender->get_Source(&source);
+        const auto loc = TrustedLocation(source, true);
+        CoTaskMemFree(source);
+        const std::string site = loc.host == L"idle-classroom.nwpu.edu.cn" ? "service" :
+            loc.host == L"ecampus.nwpu.edu.cn" ? "portal" : "auth";
+        state->EndRoom("{\"status\":\"restricted\",\"site\":\"" + site +
+            "\",\"code\":" + std::to_string(code) + "}");
+        return;
+      }
+      state->EndRoom(code == 401 || code == 419 ? "expired" :
         error == COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT ? "timeout" : "network");
     };
     view->classroom_tick = [weak, script, reply] {

@@ -53,23 +53,65 @@ class EducationActivity : Activity() {
     private fun allowed(uri: Uri): Boolean {
         if (roomScript == null) return trusted(uri)
         if (uri.host != roomHost) return trusted(uri) && uri.host != "jwxt.nwpu.edu.cn"
-        return uri.scheme == "https" && uri.userInfo == null && uri.port in setOf(-1, 443) &&
-            (uri.path in setOf("/", "/ui", "/login/cas") || uri.path.orEmpty().startsWith("/ui/"))
+        // The service chooses its own same-origin CAS redirects. Only the overview
+        // path is permitted to export data (see observeRoom).
+        return uri.scheme == "https" && uri.userInfo == null && uri.port in setOf(-1, 443)
+    }
+
+    // Never log URLs, form values or account identifiers.
+    private fun traceRoom(stage: String, uri: Uri) {
+        if (roomScript == null || applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        val page = when {
+            educationPortalReady(uri) -> "portal-ready"
+            uri.host == "ecampus.nwpu.edu.cn" -> "portal"
+            uri.host == "uis.nwpu.edu.cn" -> "auth"
+            uri.host == roomHost && uri.path == "/ui/leisureClassroom" -> "overview"
+            uri.host == roomHost && uri.path == "/login/cas" -> "callback"
+            uri.host == roomHost && uri.path in setOf("/login", "/cas/login", "/auth", "/cas") -> "service-auth"
+            uri.host == roomHost && uri.path.orEmpty().startsWith("/ui") -> "service"
+            uri.host == roomHost -> "other-service-path"
+            uri.toString() == "about:blank" -> "blank"
+            else -> "other"
+        }
+        val trace = java.io.File(cacheDir, "room-stages.txt")
+        runCatching {
+            if (trace.length() > 4096L) trace.writeText("")
+            trace.appendText("$stage $page\n")
+        }
     }
 
     private fun roomDone(value: String) {
         if (isFinishing || isDestroyed) return
+        navigation++
         setResult(RESULT_OK, Intent().putExtra("roomResult", value))
         finish()
     }
 
+    private var roomBlankSince = 0L
     private fun observeRoom(view: WebView, epoch: Int) {
         val script = roomScript ?: return
         if (script.isEmpty() || isFinishing || isDestroyed || epoch != navigation) return
         val uri = view.url?.let(Uri::parse) ?: return
         if (!allowed(uri) || uri.host != roomHost) return
         fun later() { view.postDelayed({ observeRoom(view, epoch) }, 550) }
-        if (uri.path != "/ui/leisureClassroom") { later(); return }
+        if (uri.path != "/ui/leisureClassroom") {
+            if (uri.path != "/ui" && uri.path != "/ui/") return
+            if (view.progress == 100) {
+                view.evaluateJavascript("document.body?.innerText?.trim().length === 0") { blank ->
+                    if (epoch == navigation && !isFinishing && !isDestroyed) {
+                        if (blank == "true" && roomBlankSince == 0L) {
+                            roomBlankSince = SystemClock.elapsedRealtime()
+                        }
+                        if (blank == "true" && roomBlankSince > 0L &&
+                            SystemClock.elapsedRealtime() - roomBlankSince > 15000L) {
+                            traceRoom("blank-page", uri)
+                            roomDone("invalid")
+                        } else later()
+                    }
+                }
+            } else later()
+            return
+        }
         view.evaluateJavascript(script) { raw ->
             if (navigation != epoch || isFinishing || isDestroyed) return@evaluateJavascript
             when {
@@ -189,6 +231,7 @@ class EducationActivity : Activity() {
         }
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (roomScript != null && isFinishing) return true
                 val uri = request.url
                 if (uri.scheme in setOf("mqq", "mqqapi", "intent")) {
                     val source = view.url?.let(Uri::parse)
@@ -211,12 +254,15 @@ class EducationActivity : Activity() {
                     return true
                 }
                 if (!request.isForMainFrame) return uri.scheme != "https"
+                traceRoom("navigate", uri)
                 if (allowed(uri) || (!main && uri.toString() == "about:blank")) return false
                 return true
             }
 
             override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
                 val uri = Uri.parse(url)
+                roomBlankSince = 0L
+                traceRoom("start", uri)
                 if (!allowed(uri) && (main || url != "about:blank")) {
                     view.stopLoading()
                     return
@@ -237,8 +283,17 @@ class EducationActivity : Activity() {
                 if (roomScript != null) {
                     if (request.isForMainFrame || (request.url.host == roomHost &&
                         request.url.path.orEmpty().startsWith("/api/idleclassroom/"))) {
+                        traceRoom("http-" + response.statusCode, request.url)
                         roomDone(when (response.statusCode) {
-                            403, 412, 429 -> "restricted"
+                            403, 412, 429 -> {
+                                val site = when (request.url.host) {
+                                    roomHost -> "service"
+                                    "ecampus.nwpu.edu.cn" -> "portal"
+                                    else -> "auth"
+                                }
+                                val code = response.statusCode
+                                """{"status":"restricted","site":"$site","code":$code}"""
+                            }
                             401, 419 -> "expired"
                             else -> "network"
                         })
@@ -269,6 +324,8 @@ class EducationActivity : Activity() {
                 if (isFinishing || url != view.url || view in restrictedViews) return
                 val uri = Uri.parse(url)
                 if (roomScript != null) {
+                    if (!allowed(uri)) return
+                    traceRoom("finish", uri)
                     observeRoom(view, navigation)
                     return
                 }
@@ -311,6 +368,10 @@ class EducationActivity : Activity() {
                     popup.destroy()
                 }
                 dialog.show()
+                if (roomScript != null) {
+                    dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                }
                 (resultMsg.obj as WebView.WebViewTransport).webView = popup
                 resultMsg.sendToTarget()
                 return true

@@ -30,10 +30,9 @@
     const tables = resources.filter(e => new URL(e.name).pathname === '/api/idleclassroom/table')
       .sort((a,b)=>a.responseEnd-b.responseEnd);
     const table = tables.at(-1);
-    if (!table) return wait('invalid','table');
-    if (table.responseStatus && table.responseStatus !== 200) return fail('network');
+    if (table && table.responseStatus && table.responseStatus !== 200) return fail('network');
     if (tables.some(e=>e.startTime>table.startTime)) return wait('mismatch','order');
-    const params = new URL(table.name).searchParams;
+    const params = table && new URL(table.name).searchParams;
     const dateKey = v => (v || '').replace(/\D/g,'');
     const day = new Date(query.date+'T00:00:00Z');
     const monday = new Date(day);
@@ -41,33 +40,60 @@
     const sunday = new Date(monday);
     sunday.setUTCDate(monday.getUTCDate()+6);
     const key = d => dateKey(d.toISOString().slice(0,10));
-    if (dateKey(params.get('startDateOfWeek')) !== key(monday) ||
+    if (table && (dateKey(params.get('startDateOfWeek')) !== key(monday) ||
         dateKey(params.get('endDateOfWeek')) !== key(sunday) ||
-        !params.get('weekOfSemester')) return wait('mismatch','week');
-    if (!params.has('building') || params.get('building') !== '')
+        !params.get('weekOfSemester'))) return wait('mismatch','week');
+    if (table && (!params.has('building') || params.get('building') !== ''))
       return wait('mismatch','building');
 
-    const controls = all('input,select,.el-select__selected-item,.ant-select-selection-item')
-      .filter(visible).map(n=>n.tagName==='SELECT'?n.selectedOptions[0]?.text:n.value||text(n));
-    const campus = controls.find(v=>['友谊校区','长安校区'].includes(v));
-    if (!campus || (query.campus && campus !== query.campus) || ![campus,campus.slice(0,2)].includes(params.get('campus')))
-      return wait('mismatch','campus');
-    // Require one selected day inside the verified week, never today's wall clock.
-    const marked = all('[class*="active"],[class*="select"],[class*="current"],[aria-selected=true]')
-      .filter(visible).map(text).filter(t=>t.length<=24);
-    const days = new Set();
-    for (const label of marked) {
-      const match = label.match(/(?:^|\D)(\d{1,2})[月./-](\d{1,2})(?!\d)/);
-      if (match) days.add(+match[1]*100 + +match[2]);
-    }
-    if (days.size!==1 || !days.has((day.getUTCMonth()+1)*100+day.getUTCDate()))
-      return wait('mismatch','day');
-
-    const grid = all('.free-classroom').filter(visible);
-    const explicit = !grid.length && all('.el-empty,.ant-empty,.no-data').some(n=>
-      visible(n) && /^没有相关数据[！!]?$/.test(text(n)));
-    if (!grid.length && !explicit) return wait('invalid','grid');
+    // WebView2 may have a populated weekly grid but no table resource timing.
+    // Validate the rendered controls independently; never read a different week
+    // from day-of-month numbers alone.
+    const shown = selector => all(selector).filter(visible);
+    const input = selector => {
+      const fields = shown(selector);
+      return fields.length === 1 ? fields[0].value.trim() : '';
+    };
+    const campus = input('.school-select input');
+    const building = input('.teach-select input');
+    const week = input('.week-select input');
+    const tabs = shown('.room-select.active');
+    const grid = shown('.free-classroom');
     if (grid.length>1500) return fail('invalid');
+    const dates = shown('.class-room-select-month .week .caption');
+    const dayNumbers = dates.map(n => Number(text(n.querySelector('.number-date') || n)));
+    const index = (day.getUTCDay()+6)%7;
+    const matchedWeek = dates.length===7 && dayNumbers.every((num,i)=>
+      num===new Date(monday.getTime()+i*86400000).getUTCDate());
+    const marked = dates.filter(n=>n.matches('.active,.selected,[aria-selected=true]'));
+    const selected = marked.length ? marked : dates.filter(n=>n.matches('.special'));
+    const selectedIndex = selected.length===1 ? dates.indexOf(selected[0]) : -1;
+    const now = new Date();
+    const today = Date.UTC(now.getFullYear(),now.getMonth(),now.getDate());
+    const currentWeek = today>=monday.getTime() && today<=sunday.getTime();
+    const scope = JSON.stringify([campus,building,week,dayNumbers,selectedIndex]);
+    // Remember the earlier grid even when its controls do not match the request.
+    // A changed selection alone cannot promote an old grid.
+    const fingerprint = grid.map(row=>[text(row.querySelector('.class-name') || row).slice(0,80),
+      all('.class-detail-info',row).map(c=>c.classList.contains('grey-class')?'0':'1').join('')]);
+    const contents = JSON.stringify(fingerprint);
+    if (seen.scope && seen.scope!==scope && seen.contents && seen.contents!=='[]') {
+      seen.stale = seen.contents;
+    }
+    seen.scope=scope;
+    seen.contents=contents;
+    if (tabs.length!==1 || text(tabs[0])!=='按教室') return wait('mismatch','mode');
+    if (!/^第\s*\d+\s*周/.test(week) || (!table && !currentWeek) || !matchedWeek)
+      return wait('mismatch','week');
+    if (building!=='教学楼') return wait('mismatch','building');
+    if (!['友谊校区','长安校区'].includes(campus) || (query.campus && campus!==query.campus) ||
+        (table && ![campus,campus.slice(0,2)].includes(params.get('campus'))))
+      return wait('mismatch','campus');
+    if (selectedIndex!==index) return wait('mismatch','day');
+    if (seen.stale===contents) return wait('mismatch','stale');
+    const explicit = !!table && !grid.length && shown('.el-empty,.ant-empty,.no-data').some(n=>
+      /^没有相关数据[！!]?$/.test(text(n)));
+    if (!grid.length && !explicit) return wait('invalid','grid');
     const rows = grid.map(row=>{
       const names=all('.class-name',row);
       const name=names.length===1 ? text(names[0]) : '';
@@ -80,7 +106,7 @@
       return {name,mask};
     });
     if (rows.length && rows.every(row=>!/[01]/.test(row.mask))) return wait('invalid','cells');
-    const signature = JSON.stringify([table.startTime,table.responseEnd,rows,explicit]);
+    const signature = JSON.stringify([scope,table?.startTime,table?.responseEnd,rows,explicit]);
     if (seen.previous!==signature) {
       seen.previous=signature;
       seen.count=0;

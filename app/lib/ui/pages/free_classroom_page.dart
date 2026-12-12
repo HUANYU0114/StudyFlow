@@ -56,10 +56,29 @@ class _Page extends State<FreeClassroomPage> {
       final snapshot = RoomSnapshot.parse(request, id, data);
       setState(() {
         state = snapshot.status;
-        if (data is Map &&
-            data['reason'] is String &&
-            RegExp(r'^[a-z]{1,12}$').hasMatch(data['reason'])) {
-          detail = ' · ${data['reason']}';
+        if (data is Map) {
+          detail = switch (data['reason']) {
+            'mode' => ' 请切换到「按教室」。',
+            'week' => ' 未确认本周的完整日期栏。',
+            'building' => ' 请将教学楼恢复为不限。',
+            'campus' => ' 请核对官网校区。',
+            'day' => ' 请核对官网选中日期。',
+            'stale' || 'order' => ' 条件已变，未确认新网格。',
+            'grid' || 'structure' || 'cells' => ' 未确认完整的13节状态。',
+            _ => '',
+          };
+        }
+        if (state == RoomStatus.restricted && data is Map) {
+          final site = switch (data['site']) {
+            'portal' => '翱翔门户',
+            'auth' => '身份认证',
+            'service' => '教室服务',
+            _ => '学校页面',
+          };
+          final code = data['code'];
+          if (const [403, 412, 429].contains(code)) {
+            detail = ' $site HTTP $code';
+          }
         }
         if (state == RoomStatus.ready || state == RoomStatus.empty) {
           result = snapshot;
@@ -219,13 +238,23 @@ class _Page extends State<FreeClassroomPage> {
                       child: const Text('返回翱翔门户 · 打开官方查询页'),
                     ),
                     Text(
-                      '仅反映官方系统的空闲记录，不保证现场无人使用或实际开放。',
+                      '官网请选择「按教室」，教学楼保持不限。结果仅反映官方空闲记录，不保证现场无人使用或实际开放。',
                       style: theme.textTheme.bodySmall,
                     ),
                     const Divider(height: 28),
                     if (loading) const LinearProgressIndicator(),
                     if (snapshot == null)
-                      Text(state.label + detail)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          state.label + detail,
+                          style: state == RoomStatus.restricted
+                              ? theme.textTheme.titleMedium?.copyWith(
+                                  color: theme.colorScheme.error,
+                                )
+                              : null,
+                        ),
+                      )
                     else ...[
                       Text(
                         '${snapshot.scope.campus} · ${scope.date} · ${snapshot.fetched.toString().substring(0, 19)} 获取',
