@@ -131,7 +131,7 @@ class _Page extends State<FreeClassroomPage> {
       firstDate: DateTime(date.year - 1),
       lastDate: DateTime(date.year + 2),
     );
-    if (mounted && d != null && !loading) {
+    if (mounted && d != null && !loading && !DateUtils.isSameDay(d, date)) {
       setState(() {
         date = d;
         clear();
@@ -172,7 +172,17 @@ class _Page extends State<FreeClassroomPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final snapshot = result;
-    final rooms = snapshot?.filter(first, last, minimum) ?? [];
+    final rooms =
+        snapshot
+            ?.filter(first, last, minimum)
+            .where((row) => campus.isEmpty || row.campus == campus)
+            .toList(growable: false) ??
+        [];
+    final missing =
+        snapshot != null &&
+        campus.isNotEmpty &&
+        snapshot.scope.campus != '两校区' &&
+        snapshot.scope.campus != campus;
     return Scaffold(
       appBar: AppBar(
         title: const Text('空闲教室'),
@@ -214,7 +224,8 @@ class _Page extends State<FreeClassroomPage> {
                           ? null
                           : (s) => setState(() {
                               campus = s.single;
-                              clear();
+                              // Selecting a campus is a local projection of the last read.
+                              if (result == null) clear();
                             }),
                     ),
                     const SizedBox(height: 12),
@@ -282,6 +293,10 @@ class _Page extends State<FreeClassroomPage> {
                           '已排除同一校区内无法区分的重名记录，共 ${snapshot.omitted} 行。',
                           style: theme.textTheme.bodySmall,
                         ),
+                      if (campus.isEmpty &&
+                          snapshot.scope.campus != '两校区' &&
+                          snapshot.incomplete == null)
+                        Text('仅显示上次获取的${snapshot.scope.campus}，点击查询可获取两校区。'),
                       if (snapshot.incomplete != null)
                         Text(
                           '仅获取${snapshot.scope.campus}，另一个校区未完成。${snapshot.incomplete!.label}',
@@ -289,7 +304,9 @@ class _Page extends State<FreeClassroomPage> {
                             color: theme.colorScheme.error,
                           ),
                         ),
-                      if (state == RoomStatus.empty)
+                      if (missing)
+                        Text('上次未获取$campus，请点击查询，或切回已获取的校区。')
+                      else if (state == RoomStatus.empty)
                         Text(state.label)
                       else if (rooms.isEmpty)
                         const Text('已读取总览，当前节次条件下没有匹配教室。')

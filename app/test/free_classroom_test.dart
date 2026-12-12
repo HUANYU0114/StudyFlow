@@ -155,9 +155,57 @@ void main() {
     expect(find.textContaining('教室服务 HTTP 412'), findsOneWidget);
     expect(find.text('查询空闲教室'), findsOneWidget);
   });
-  testWidgets('query, local sort and changing campus drops old data', (
+  testWidgets(
+    'two campuses filter locally and restore without another portal visit',
+    (tester) async {
+      const channel = MethodChannel('app.studyflow.mobile/education');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var queries = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        queries++;
+        final today = DateTime.now().toIso8601String().substring(0, 10);
+        return jsonEncode({
+          'status': 'batch',
+          'parts': [
+            for (final c in ['友谊校区', '长安校区'])
+              {
+                ...base,
+                'date': today,
+                'generation': 1,
+                'campus': c,
+                'rows': [
+                  {'name': c == '友谊校区' ? 'A' : 'B', 'mask': '1111111111111'},
+                ],
+              },
+          ],
+        });
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const MaterialApp(home: FreeClassroomPage()));
+      Future<void> tap(String text) async {
+        await tester.tap(find.text(text).first);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+      }
+
+      await tap('查询空闲教室');
+      expect(find.textContaining('2 间'), findsOneWidget);
+      await tap('友谊校区');
+      expect(find.text('A'), findsOneWidget);
+      expect(find.text('B'), findsNothing);
+      await tap('长安校区');
+      expect(find.text('A'), findsNothing);
+      expect(find.text('B'), findsOneWidget);
+      await tap('两校区');
+      expect(find.textContaining('2 间'), findsOneWidget);
+      expect(queries, 1);
+    },
+  );
+  testWidgets('single campus does not display stale data for another campus', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1100));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     const channel = MethodChannel('app.studyflow.mobile/education');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -187,5 +235,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('B'), findsNothing);
+    await tester.tap(find.text('两校区'));
+    await tester.pump();
+    expect(find.text('B'), findsOneWidget);
   });
 }
