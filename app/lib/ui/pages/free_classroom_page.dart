@@ -12,7 +12,7 @@ class FreeClassroomPage extends StatefulWidget {
 
 class _Page extends State<FreeClassroomPage> {
   static const channel = MethodChannel('app.studyflow.mobile/education');
-  String campus = '', detail = '';
+  String campus = '', detail = '', counts = '';
   DateTime date = DateTime.now();
   int first = 1, last = 13, minimum = 1, generation = 0;
   RoomSnapshot? result;
@@ -23,6 +23,7 @@ class _Page extends State<FreeClassroomPage> {
   void clear() {
     result = null;
     detail = '';
+    counts = '';
     state = RoomStatus.login;
   }
 
@@ -43,6 +44,7 @@ class _Page extends State<FreeClassroomPage> {
               jsonEncode({
                 'date': request.date,
                 'campus': campus,
+                'both': campus.isEmpty,
                 'generation': id,
               }),
             );
@@ -57,6 +59,17 @@ class _Page extends State<FreeClassroomPage> {
       setState(() {
         state = snapshot.status;
         if (data is Map) {
+          final parts = data['parts'] is List ? data['parts'] as List : [data];
+          counts = parts
+              .take(2)
+              .whereType<Map>()
+              .where(
+                (p) =>
+                    const ['友谊校区', '长安校区'].contains(p['campus']) &&
+                    p['rows'] is List,
+              )
+              .map((p) => '${p['campus']} ${(p['rows'] as List).length} 行')
+              .join(' · ');
           detail = switch (data['reason']) {
             'mode' => ' 请切换到「按教室」。',
             'week' => ' 未确认本周的完整日期栏。',
@@ -181,6 +194,7 @@ class _Page extends State<FreeClassroomPage> {
               itemBuilder: (context, index) {
                 if (index > 0) {
                   return roomCard(
+                    rooms[index - 1].campus,
                     rooms[index - 1].name,
                     rooms[index - 1].periods,
                   );
@@ -191,7 +205,7 @@ class _Page extends State<FreeClassroomPage> {
                     SegmentedButton<String>(
                       showSelectedIcon: false,
                       segments: const [
-                        ButtonSegment(value: '', label: Text('跟随官网')),
+                        ButtonSegment(value: '', label: Text('两校区')),
                         ButtonSegment(value: '友谊校区', label: Text('友谊校区')),
                         ButtonSegment(value: '长安校区', label: Text('长安校区')),
                       ],
@@ -243,6 +257,8 @@ class _Page extends State<FreeClassroomPage> {
                     ),
                     const Divider(height: 28),
                     if (loading) const LinearProgressIndicator(),
+                    if (counts.isNotEmpty)
+                      Text('官方总览 · $counts', style: theme.textTheme.bodySmall),
                     if (snapshot == null)
                       Semantics(
                         liveRegion: true,
@@ -261,6 +277,18 @@ class _Page extends State<FreeClassroomPage> {
                         style: theme.textTheme.bodySmall,
                       ),
                       const SizedBox(height: 8),
+                      if (snapshot.omitted > 0)
+                        Text(
+                          '已排除同一校区内无法区分的重名记录，共 ${snapshot.omitted} 行。',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      if (snapshot.incomplete != null)
+                        Text(
+                          '仅获取${snapshot.scope.campus}，另一个校区未完成。${snapshot.incomplete!.label}',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        ),
                       if (state == RoomStatus.empty)
                         Text(state.label)
                       else if (rooms.isEmpty)
@@ -282,7 +310,7 @@ class _Page extends State<FreeClassroomPage> {
     );
   }
 
-  Widget roomCard(String name, List<Period> spans) {
+  Widget roomCard(String roomCampus, String name, List<Period> spans) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Card(
@@ -296,7 +324,7 @@ class _Page extends State<FreeClassroomPage> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(name, style: theme.textTheme.titleMedium),
-                Text(result!.scope.campus, style: theme.textTheme.bodySmall),
+                Text(roomCampus, style: theme.textTheme.bodySmall),
               ],
             ),
             const SizedBox(height: 6),

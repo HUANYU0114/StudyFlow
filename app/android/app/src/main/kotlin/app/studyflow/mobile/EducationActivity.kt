@@ -87,6 +87,25 @@ class EducationActivity : Activity() {
         finish()
     }
 
+    private var enteredRoom = false
+    private var portalEpoch = -1
+    private fun enterFromPortal(epoch: Int, remaining: Int = 20) {
+        if (roomScript.isNullOrEmpty() || enteredRoom || remaining <= 0 ||
+            navigation != epoch || isFinishing || isDestroyed || popups.isNotEmpty() ||
+            browser.url?.let(Uri::parse)?.let(::educationPortalReady) != true) return
+        browser.evaluateJavascript(
+            "location.origin==='https://ecampus.nwpu.edu.cn' && location.pathname==='/main.html' && " +
+                "document.body?.innerText.includes('空闲教室查询')"
+        ) { ready ->
+            if (enteredRoom || isFinishing || isDestroyed || epoch != navigation || popups.isNotEmpty()) return@evaluateJavascript
+            if (ready == "true" && browser.url?.let(Uri::parse)?.let(::educationPortalReady) == true) {
+                enteredRoom = true
+                traceRoom("auto-entry", Uri.parse(educationPortal))
+                browser.loadUrl("https://idle-classroom.nwpu.edu.cn/ui/")
+            } else browser.postDelayed({ enterFromPortal(epoch, remaining - 1) }, 600)
+        }
+    }
+
     private var roomBlankSince = 0L
     private fun observeRoom(view: WebView, epoch: Int) {
         val script = roomScript ?: return
@@ -185,6 +204,7 @@ class EducationActivity : Activity() {
         else button("回到翱翔门户") { browser.loadUrl(educationPortal) }
         if (roomScript != null) button("进入空闲教室") {
             if (browser.url?.let(Uri::parse)?.let(::educationPortalReady) == true) {
+                enteredRoom = true
                 browser.loadUrl("https://idle-classroom.nwpu.edu.cn/ui/")
             } else Toast.makeText(this, "请先登录翱翔门户", Toast.LENGTH_SHORT).show()
         }
@@ -262,6 +282,7 @@ class EducationActivity : Activity() {
             override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
                 val uri = Uri.parse(url)
                 roomBlankSince = 0L
+                if (uri.host == roomHost) enteredRoom = true
                 traceRoom("start", uri)
                 if (!allowed(uri) && (main || url != "about:blank")) {
                     view.stopLoading()
@@ -325,6 +346,10 @@ class EducationActivity : Activity() {
                 val uri = Uri.parse(url)
                 if (roomScript != null) {
                     if (!allowed(uri)) return
+                    if (main && educationPortalReady(uri) && portalEpoch != navigation) {
+                        portalEpoch = navigation
+                        enterFromPortal(navigation)
+                    }
                     traceRoom("finish", uri)
                     observeRoom(view, navigation)
                     return

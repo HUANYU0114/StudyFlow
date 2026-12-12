@@ -571,8 +571,13 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
   // One foreground window with the same environment, independent of jwxt state.
   std::shared_ptr<View> classroom;
   std::shared_ptr<View> room_popup;
+  // A blank controller keeps the shared profile alive when the foreground
+  // query windows close. It never navigates and holds no page scripts.
+  std::shared_ptr<View> room_profile;
   std::shared_ptr<Reply> room_reply;
   bool evaluating = false;
+  bool entered_room = false;
+  int portal_checks = 0;
 
   void EndRoom(const std::string& value) {
     if (!room_reply) return;
@@ -588,6 +593,8 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
   void OpenRoom(const std::wstring& script, std::shared_ptr<Reply> reply) {
     busy = true;
     room_reply = reply;
+    entered_room = false;
+    portal_checks = 0;
     evaluating = false;
     room_popup.reset();
     auto view = classroom = std::make_shared<View>();
@@ -604,8 +611,10 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
       state->classroom->core->get_Source(&source);
       const bool portal = PortalReady(TrustedLocation(source));
       CoTaskMemFree(source);
-      if (portal && !state->classroom->page_unavailable)
+      if (portal && !state->classroom->page_unavailable) {
+        state->entered_room = true;
         state->classroom->core->Navigate(L"https://idle-classroom.nwpu.edu.cn/ui/");
+      }
     };
     view->popup = [weak, reply](ICoreWebView2NewWindowRequestedEventArgs* args) {
       auto state = weak.lock();
@@ -621,6 +630,7 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
       ComPtr<ICoreWebView2Deferral> deferral;
       if (FAILED(args->GetDeferral(&deferral))) return;
       ComPtr<ICoreWebView2NewWindowRequestedEventArgs> original(args);
+      state->entered_room = true;
       auto popup = state->room_popup = std::make_shared<View>();
       popup->navigation_allowed = state->classroom->navigation_allowed;
       popup->navigation_done = state->classroom->navigation_done;
@@ -668,8 +678,29 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
       current->core->get_Source(&uri);
       const auto loc = TrustedLocation(uri, true);
       CoTaskMemFree(uri);
-      if (loc.host != L"idle-classroom.nwpu.edu.cn" || loc.path != L"/ui/leisureClassroom") return;
       const auto generation = current->navigation;
+      if (PortalReady(loc) && !state->entered_room && current == state->classroom &&
+          state->portal_checks < 20) {
+        ++state->portal_checks;
+        state->evaluating = true;
+        const auto hr = current->core->ExecuteScript(
+          LR"JS(location.origin==='https://ecampus.nwpu.edu.cn' && location.pathname==='/main.html' && document.body?.innerText.includes('\u7a7a\u95f2\u6559\u5ba4\u67e5\u8be2'))JS",
+          Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+            [weak, reply, generation](HRESULT result, LPCWSTR raw) -> HRESULT {
+              auto active = weak.lock();
+              if (!active || active->room_reply != reply) return S_OK;
+              active->evaluating = false;
+              if (!active->entered_room && active->classroom->navigation == generation &&
+                  SUCCEEDED(result) && raw && wcscmp(raw, L"true") == 0)
+                active->classroom->continue_auth();
+              return S_OK;
+            }).Get());
+        if (FAILED(hr)) state->evaluating = false;
+        return;
+      }
+      if (loc.host != L"idle-classroom.nwpu.edu.cn") return;
+      state->entered_room = true;
+      if (loc.path != L"/ui/leisureClassroom") return;
       state->evaluating = true;
       const auto hr = current->core->ExecuteScript(script.c_str(),
         Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
@@ -693,6 +724,15 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
           auto active = weak.lock();
           if (!active || active->room_reply != reply) return;
           if (FAILED(hr)) { active->EndRoom("network"); return; }
+          if (!active->room_profile || !active->room_profile->window) {
+            active->room_profile = std::make_shared<View>();
+            active->room_profile->navigation_allowed = [](const Location&) { return false; };
+            const std::weak_ptr<View> holder = active->room_profile;
+            active->room_profile->Create(active->owner, active->environment.Get(), false, false,
+              [holder](HRESULT status) {
+                if (auto view = holder.lock(); view && FAILED(status)) view->Close();
+              });
+          }
           auto current = active->classroom;
           SetWindowTextW(current->window, L"\u7ff1\u7fd4\u95e8\u6237 - \u8bf7\u6253\u5f00\u7a7a\u95f2\u6559\u5ba4\u67e5\u8be2");
           SetWindowTextW(current->read, L"\u8fdb\u5165\u7a7a\u95f2\u6559\u5ba4");
@@ -853,6 +893,8 @@ struct EducationBrowser::State : std::enable_shared_from_this<State> {
   }
 
   void Clear(View::Ready done) {
+    if (room_profile) room_profile->Close();
+    room_profile.reset();
     if (popup_view) popup_view->Close();
     if (main_view) main_view->Close();
     const auto weak = weak_from_this();
@@ -987,6 +1029,7 @@ EducationBrowser::EducationBrowser(HWND parent, flutter::BinaryMessenger* messen
 EducationBrowser::~EducationBrowser() {
   state_->channel->SetMethodCallHandler(nullptr);
   state_->CloseReader();
+  if (state_->room_profile) state_->room_profile->Close();
   if (state_->room_popup) state_->room_popup->Close();
   if (state_->classroom) state_->classroom->Close();
   if (state_->popup_view) state_->popup_view->Close();

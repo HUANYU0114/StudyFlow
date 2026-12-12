@@ -81,7 +81,7 @@ void main() {
       expect(read({'status': s.name}).status, s);
     }
   });
-  test('follow the official campus only if it is recognized', () {
+  test('accept only recognized campus labels', () {
     const auto = (campus: '', date: '2026-12-13');
     expect(
       RoomSnapshot.parse(auto, 2, {...base, 'campus': '长安校区'}).scope.campus,
@@ -92,6 +92,51 @@ void main() {
       RoomStatus.mismatch,
     );
   });
+  test(
+    'both campuses share a date and generation but keep separate room identities',
+    () {
+      const both = (campus: '', date: '2026-12-13');
+      final other = {...base, 'campus': '长安校区'};
+      RoomSnapshot batch(List<Object> parts) =>
+          RoomSnapshot.parse(both, 2, {'status': 'batch', 'parts': parts});
+      expect(
+        batch([base, other]).filter(1, 13, 1).map((r) => r.campus).toSet(),
+        {'友谊校区', '长安校区'},
+      );
+      expect(batch([base, base]).status, RoomStatus.mismatch);
+      expect(
+        batch([
+          base,
+          {...other, 'generation': 1},
+        ]).incomplete,
+        RoomStatus.mismatch,
+      );
+      expect(batch([base]).incomplete, RoomStatus.mismatch);
+      final duplicate = {'name': 'X', 'mask': '1111111111111'};
+      final except = batch([
+        base,
+        {
+          ...other,
+          'rows': [
+            duplicate,
+            duplicate,
+            {'name': 'Y', 'mask': '0000111111111'},
+          ],
+        },
+      ]);
+      expect(except.omitted, 2);
+      expect(except.rows.last.name, 'Y');
+      final partial = batch([
+        base,
+        {
+          ...other,
+          'rows': [duplicate, duplicate],
+        },
+      ]);
+      expect(partial.scope.campus, scope.campus);
+      expect(partial.incomplete, RoomStatus.invalid);
+    },
+  );
   testWidgets('restriction is visible with the affected site and HTTP status', (
     tester,
   ) async {

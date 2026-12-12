@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const code=fs.readFileSync(require.resolve('../assets/free_classroom.js'),'utf8');
 const origin='https://idle-classroom.nwpu.edu.cn';
-const node=(innerText,extra={})=>({innerText,getClientRects:()=>[1],...extra});
+const node=(innerText,extra={})=>({innerText,click:()=>{},getClientRects:()=>[1],...extra});
 function fixture() {
   const scope={campus:'',date:'2026-12-12',generation:1};
   const table={name:origin+'/api/idleclassroom/table?campus=长安校区&building=&weekOfSemester=18&startDateOfWeek=2026-12-07&endDateOfWeek=2026-12-13',responseStatus:200,startTime:12,responseEnd:15};
@@ -72,4 +72,24 @@ f.dates[6].matches=s=>s==='.special';
 f.scope.date='2026-12-13';assert.equal(f.read(),null);
 f.cells[1].classList.contains=s=>s==='grey-class';
 f.read();f.read();assert.equal(f.read().rows[0].mask,'1011111111111');
+f=fixture();f.entries.pop();f.scope.both=true;
+let clicks=0;
+f.controls['.school-select input'][0].click=()=>{
+  clicks++;
+  f.controls['.el-select-dropdown__item']=[node('友谊校区',{click:()=>{
+    clicks++;
+    f.controls['.school-select input'][0].value='友谊校区';
+  }})];
+};
+for(let i=0;i<7;i++) assert.equal(f.read(),null);
+assert.equal(clicks,2);
+f.grid[0]=node('',{querySelector:()=>node('B'),querySelectorAll:s=>s==='.class-name'?[node('B')]:f.cells});
+f.read();f.read();const both=f.read();
+assert.equal(both.parts.length,2);
+assert.equal(both.parts[1].campus,'友谊校区');
+assert.equal(both.parts[0].rows[0].name,'A');
+assert.equal(both.parts[1].rows[0].name,'B');
+f=fixture();f.entries.pop();f.scope.both=true;
+f.read();f.read();f.read();const partial=f.end();
+assert.equal(partial.parts.length,1);assert.equal(partial.failure,'mismatch');
 console.log('PASS synthetic classroom DOM checks, including 75x13 and changed date');

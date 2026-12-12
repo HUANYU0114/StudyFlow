@@ -1,4 +1,4 @@
-// Evaluated only in the visible top-level service. No requests, credential or storage access.
+// Top-level service only. Operate visible controls once per target, never send API requests.
 ((query) => {
   if (window !== top || location.origin !== 'https://idle-classroom.nwpu.edu.cn' ||
       location.pathname !== '/ui/leisureClassroom') return null;
@@ -7,10 +7,11 @@
   const text = node => (node.innerText || '').trim();
   const seen = window.__sfRoomRead ??= {start:performance.now(), previous:'', count:0};
   const elapsed = performance.now() - seen.start;
-  const fail = status => ({status});
+  const fail = (status,reason) => seen.first ?
+    {status:'batch',parts:[seen.first],failure:status,reason} : {status,reason};
   const wait = (status, reason) => {
     seen.count = 0;
-    return elapsed > 60000 ? {status,reason} : null;
+    return elapsed > (seen.first ? 30000 : 60000) ? fail(status,reason) : null;
   };
   try {
     const resources = performance.getEntriesByType('resource').filter(entry => {
@@ -86,10 +87,37 @@
     if (!/^第\s*\d+\s*周/.test(week) || (!table && !currentWeek) || !matchedWeek)
       return wait('mismatch','week');
     if (building!=='教学楼') return wait('mismatch','building');
-    if (!['友谊校区','长安校区'].includes(campus) || (query.campus && campus!==query.campus) ||
+    const campuses=['友谊校区','长安校区'];
+    if (!campuses.includes(campus) ||
         (table && ![campus,campus.slice(0,2)].includes(params.get('campus'))))
       return wait('mismatch','campus');
-    if (selectedIndex!==index) return wait('mismatch','day');
+    const target = seen.target || query.campus;
+    if (target && campus!==target) {
+      if (!campuses.includes(target)) return fail('mismatch');
+      // No second switch if the site has already received the selection.
+      if (!seen.opened && grid.length) {
+        seen.opened=true;
+        seen.beforeNames=JSON.stringify(fingerprint.map(f=>f[0]).sort());
+        shown('.school-select input')[0].click();
+      } else if (seen.opened && !seen.chosen) {
+        const options=shown('.el-select-dropdown__item').filter(n=>text(n)===target);
+        if (options.length===1) {
+          seen.chosen=true;
+          options[0].click();
+        }
+      }
+      return wait('mismatch','campus');
+    }
+    if (seen.beforeNames && grid.length &&
+        seen.beforeNames===JSON.stringify(fingerprint.map(f=>f[0]).sort()))
+      return wait('mismatch','stale');
+    if (selectedIndex!==index) {
+      if (grid.length && selectedIndex>=0 && seen.dateCampus!==campus) {
+        seen.dateCampus=campus;
+        dates[index].click();
+      }
+      return wait('mismatch','day');
+    }
     if (seen.stale===contents) return wait('mismatch','stale');
     const explicit = !!table && !grid.length && shown('.el-empty,.ant-empty,.no-data').some(n=>
       /^没有相关数据[！!]?$/.test(text(n)));
@@ -113,7 +141,16 @@
       return null;
     }
     if (++seen.count<2) return null;
-    return {status:explicit?'empty':'ready',generation:query.generation,
+    const part={status:explicit?'empty':'ready',generation:query.generation,
       campus,date:query.date,building:'',fresh:true,explicit,rows};
+    if (!query.both) return part;
+    if (!seen.first) {
+      seen.first=part;
+      seen.target=campuses.find(c=>c!==campus);
+      seen.start=performance.now();
+      seen.count=0;
+      return null;
+    }
+    return {status:'batch',parts:[seen.first,part]};
   } catch (_) { return wait('invalid','structure'); }
 })(__ROOM_QUERY__)
