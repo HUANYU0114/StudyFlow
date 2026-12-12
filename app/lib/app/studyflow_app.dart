@@ -32,6 +32,7 @@ import '../ui/pages/local_items_page.dart';
 import '../ui/pages/settings_page.dart';
 import '../ui/pages/about_page.dart';
 import '../ui/pages/today_page.dart';
+import '../ui/pages/free_classroom_page.dart';
 import 'providers.dart';
 import 'education_update_runtime.dart';
 import 'cloud_sync_runtime.dart';
@@ -614,6 +615,16 @@ class _AppScaffoldState extends State<_AppScaffold> {
 
   Destination _destination = Destination.today;
   final _calendarSession = CalendarBrowseSession();
+  final _classrooms = ClassroomSession();
+
+  void _openClassrooms() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        settings: const RouteSettings(name: '/today/classrooms'),
+        builder: (_) => FreeClassroomPage(session: _classrooms),
+      ),
+    );
+  }
 
   void _navigate(Destination destination) {
     if (_destination == destination) return;
@@ -727,10 +738,32 @@ class _AppScaffoldState extends State<_AppScaffold> {
                       ? _TodayHeading(now: widget.now)
                       : _PageTitle(_destination.title),
                 ),
-                if (_destination == Destination.today) _noticeButton(),
+                if (_destination == Destination.today) ...[
+                  if (desktop && MediaQuery.sizeOf(context).width >= 850)
+                    TextButton.icon(
+                      onPressed: _openClassrooms,
+                      icon: const Icon(Icons.meeting_room_outlined),
+                      label: const Text('空闲教室'),
+                    )
+                  else
+                    IconButton(
+                      tooltip: '空闲教室',
+                      onPressed: _openClassrooms,
+                      icon: const Icon(Icons.meeting_room_outlined),
+                    ),
+                  _noticeButton(),
+                ],
                 if (_destination == Destination.today ||
                     _destination == Destination.todo)
-                  QuickAddMenu(onSelect: _showQuickAction, toolbar: true),
+                  QuickAddMenu(
+                    onSelect: _showQuickAction,
+                    toolbar: true,
+                    compact:
+                        _destination == Destination.today &&
+                        (MediaQuery.sizeOf(context).width <
+                                (desktop ? 500 : 360) ||
+                            MediaQuery.textScalerOf(context).scale(16) > 21),
+                  ),
               ],
             ),
           ),

@@ -4,26 +4,58 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/free_classroom.dart';
 
+// Lives with the home shell. No database, sync job or persistent storage.
+class ClassroomSession {
+  final entries =
+      <String, ({RoomSnapshot snapshot, Map<String, int> counts})>{};
+  String campus = '';
+}
+
 class FreeClassroomPage extends StatefulWidget {
-  const FreeClassroomPage({super.key});
+  const FreeClassroomPage({super.key, this.session});
+  final ClassroomSession? session;
   @override
   State<FreeClassroomPage> createState() => _Page();
 }
 
 class _Page extends State<FreeClassroomPage> {
   static const channel = MethodChannel('app.studyflow.mobile/education');
-  String campus = '', detail = '', counts = '';
+  String campus = '', detail = '';
+  Map<String, int> counts = {};
+  late final session = widget.session ?? ClassroomSession();
+  @override
+  void initState() {
+    super.initState();
+    campus = session.campus;
+    restore();
+  }
+
+  void restore() {
+    session.entries.removeWhere(
+      (_, entry) =>
+          !DateUtils.isSameDay(entry.snapshot.fetched, DateTime.now()),
+    );
+    final entry = session.entries[scope.date];
+    if (entry == null) return;
+    result = entry.snapshot;
+    counts = entry.counts;
+    state = entry.snapshot.status;
+    if (entry.snapshot.scope.campus != '两校区') {
+      campus = entry.snapshot.scope.campus;
+    }
+  }
+
   DateTime date = DateTime.now();
   int first = 1, last = 13, minimum = 1, generation = 0;
   RoomSnapshot? result;
   RoomStatus state = RoomStatus.login;
   bool get loading => state == RoomStatus.loading;
   RoomScope get scope =>
-      (campus: campus, date: date.toIso8601String().substring(0, 10));
+      (campus: '', date: date.toIso8601String().substring(0, 10));
   void clear() {
     result = null;
     detail = '';
-    counts = '';
+    counts = {};
     state = RoomStatus.login;
   }
 
@@ -31,7 +63,7 @@ class _Page extends State<FreeClassroomPage> {
     final id = ++generation;
     final request = scope;
     setState(() {
-      clear();
+      detail = '';
       state = RoomStatus.loading;
     });
     try {
@@ -43,8 +75,8 @@ class _Page extends State<FreeClassroomPage> {
               '__ROOM_QUERY__',
               jsonEncode({
                 'date': request.date,
-                'campus': campus,
-                'both': campus.isEmpty,
+                'campus': '',
+                'both': true,
                 'generation': id,
               }),
             );
@@ -59,17 +91,6 @@ class _Page extends State<FreeClassroomPage> {
       setState(() {
         state = snapshot.status;
         if (data is Map) {
-          final parts = data['parts'] is List ? data['parts'] as List : [data];
-          counts = parts
-              .take(2)
-              .whereType<Map>()
-              .where(
-                (p) =>
-                    const ['友谊校区', '长安校区'].contains(p['campus']) &&
-                    p['rows'] is List,
-              )
-              .map((p) => '${p['campus']} ${(p['rows'] as List).length} 行')
-              .join(' · ');
           detail = switch (data['reason']) {
             'mode' => ' 请切换到「按教室」。',
             'week' => ' 未确认本周的完整日期栏。',
@@ -95,6 +116,19 @@ class _Page extends State<FreeClassroomPage> {
         }
         if (state == RoomStatus.ready || state == RoomStatus.empty) {
           result = snapshot;
+          final parts = data['parts'] is List ? data['parts'] as List : [data];
+          counts = {
+            for (final part in parts.whereType<Map>())
+              if (part['campus'] is String && part['rows'] is List)
+                part['campus'] as String: (part['rows'] as List).length,
+          };
+          if (snapshot.scope.campus != '两校区') {
+            campus = snapshot.scope.campus;
+          } else if (campus.isEmpty) {
+            campus = counts.keys.first;
+          }
+          session.campus = campus;
+          session.entries[request.date] = (snapshot: snapshot, counts: counts);
         }
       });
     } on TimeoutException {
@@ -135,6 +169,7 @@ class _Page extends State<FreeClassroomPage> {
       setState(() {
         date = d;
         clear();
+        restore();
       });
     }
   }
@@ -175,7 +210,7 @@ class _Page extends State<FreeClassroomPage> {
     final rooms =
         snapshot
             ?.filter(first, last, minimum)
-            .where((row) => campus.isEmpty || row.campus == campus)
+            .where((row) => row.campus == campus)
             .toList(growable: false) ??
         [];
     final missing =
@@ -215,17 +250,17 @@ class _Page extends State<FreeClassroomPage> {
                     SegmentedButton<String>(
                       showSelectedIcon: false,
                       segments: const [
-                        ButtonSegment(value: '', label: Text('两校区')),
                         ButtonSegment(value: '友谊校区', label: Text('友谊校区')),
                         ButtonSegment(value: '长安校区', label: Text('长安校区')),
                       ],
-                      selected: {campus},
+                      emptySelectionAllowed: true,
+                      selected: {if (campus.isNotEmpty) campus},
                       onSelectionChanged: loading
                           ? null
                           : (s) => setState(() {
+                              if (s.isEmpty) return;
                               campus = s.single;
-                              // Selecting a campus is a local projection of the last read.
-                              if (result == null) clear();
+                              session.campus = campus;
                             }),
                     ),
                     const SizedBox(height: 12),
@@ -256,21 +291,30 @@ class _Page extends State<FreeClassroomPage> {
                           ? () => cancel(RoomStatus.cancelled)
                           : () => query(),
                       icon: Icon(loading ? Icons.close : Icons.search),
-                      label: Text(loading ? '取消查询' : '查询空闲教室'),
+                      label: Text(
+                        loading
+                            ? '取消查询'
+                            : state == RoomStatus.restricted
+                            ? '重新查询'
+                            : snapshot == null
+                            ? '查询空闲教室'
+                            : '刷新两校区',
+                      ),
                     ),
                     TextButton(
                       onPressed: loading ? null : () => query(official: true),
                       child: const Text('返回翱翔门户 · 打开官方查询页'),
                     ),
                     Text(
-                      '官网请选择「按教室」，教学楼保持不限。结果仅反映官方空闲记录，不保证现场无人使用或实际开放。',
+                      '一次查询两个校区，切换页签无需重查。结果仅反映官方空闲记录，不保证现场无人使用或实际开放。',
                       style: theme.textTheme.bodySmall,
                     ),
                     const Divider(height: 28),
                     if (loading) const LinearProgressIndicator(),
-                    if (counts.isNotEmpty)
-                      Text('官方总览 · $counts', style: theme.textTheme.bodySmall),
-                    if (snapshot == null)
+
+                    if (snapshot == null ||
+                        (state != RoomStatus.ready &&
+                            state != RoomStatus.empty))
                       Semantics(
                         liveRegion: true,
                         child: Text(
@@ -281,10 +325,18 @@ class _Page extends State<FreeClassroomPage> {
                                 )
                               : null,
                         ),
-                      )
-                    else ...[
+                      ),
+                    if (snapshot != null) ...[
+                      if (state != RoomStatus.ready &&
+                          state != RoomStatus.empty)
+                        const Text('以下为上次成功查询的结果'),
+                      if (counts[campus] != null)
+                        Text(
+                          '官方总览 · $campus ${counts[campus]} 行',
+                          style: theme.textTheme.bodySmall,
+                        ),
                       Text(
-                        '${snapshot.scope.campus} · ${scope.date} · ${snapshot.fetched.toString().substring(0, 19)} 获取',
+                        '${snapshot.scope.date} · ${snapshot.fetched.toString().substring(11, 19)} 获取',
                         style: theme.textTheme.bodySmall,
                       ),
                       const SizedBox(height: 8),
@@ -293,10 +345,6 @@ class _Page extends State<FreeClassroomPage> {
                           '已排除同一校区内无法区分的重名记录，共 ${snapshot.omitted} 行。',
                           style: theme.textTheme.bodySmall,
                         ),
-                      if (campus.isEmpty &&
-                          snapshot.scope.campus != '两校区' &&
-                          snapshot.incomplete == null)
-                        Text('仅显示上次获取的${snapshot.scope.campus}，点击查询可获取两校区。'),
                       if (snapshot.incomplete != null)
                         Text(
                           '仅获取${snapshot.scope.campus}，另一个校区未完成。${snapshot.incomplete!.label}',
@@ -306,8 +354,8 @@ class _Page extends State<FreeClassroomPage> {
                         ),
                       if (missing)
                         Text('上次未获取$campus，请点击查询，或切回已获取的校区。')
-                      else if (state == RoomStatus.empty)
-                        Text(state.label)
+                      else if (snapshot.status == RoomStatus.empty)
+                        Text(snapshot.status.label)
                       else if (rooms.isEmpty)
                         const Text('已读取总览，当前节次条件下没有匹配教室。')
                       else

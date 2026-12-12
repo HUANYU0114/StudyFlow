@@ -153,7 +153,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.textContaining('教室服务 HTTP 412'), findsOneWidget);
-    expect(find.text('查询空闲教室'), findsOneWidget);
+    expect(find.text('重新查询'), findsOneWidget);
   });
   testWidgets(
     'two campuses filter locally and restore without another portal visit',
@@ -181,7 +181,10 @@ void main() {
         });
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      await tester.pumpWidget(const MaterialApp(home: FreeClassroomPage()));
+      final session = ClassroomSession();
+      await tester.pumpWidget(
+        MaterialApp(home: FreeClassroomPage(session: session)),
+      );
       Future<void> tap(String text) async {
         await tester.tap(find.text(text).first);
         await tester.pump();
@@ -189,15 +192,21 @@ void main() {
       }
 
       await tap('查询空闲教室');
-      expect(find.textContaining('2 间'), findsOneWidget);
-      await tap('友谊校区');
+      expect(find.textContaining('1 间'), findsOneWidget);
+      expect(find.text('两校区'), findsNothing);
       expect(find.text('A'), findsOneWidget);
       expect(find.text('B'), findsNothing);
       await tap('长安校区');
       expect(find.text('A'), findsNothing);
       expect(find.text('B'), findsOneWidget);
-      await tap('两校区');
-      expect(find.textContaining('2 间'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(home: FreeClassroomPage(session: session)),
+      );
+      expect(find.text('B'), findsOneWidget);
+      await tap('友谊校区');
+      expect(find.text('A'), findsOneWidget);
+      expect(find.text('B'), findsNothing);
       expect(queries, 1);
     },
   );
@@ -235,7 +244,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('B'), findsNothing);
-    await tester.tap(find.text('两校区'));
+    await tester.tap(find.text('友谊校区').first);
     await tester.pump();
     expect(find.text('B'), findsOneWidget);
   });
