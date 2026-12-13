@@ -18,6 +18,7 @@ import java.util.TimeZone
 internal object ReminderHost {
     const val JOB = 7001
     private const val PERIODIC = 7002
+    const val AUDIT = 7003
     fun handles(job: Int) = job == JOB || job == PERIODIC
     private const val MINUTE_MS = 60_000L
     private const val ALLOWED_LATENESS = 30 * MINUTE_MS
@@ -163,10 +164,13 @@ internal object ReminderHost {
                             response.success(null)
                         }
                         "maintenance" -> {
-                            if (enabled(context)) maintenance(context)
+                            if (enabled(context)) {
+                                maintenance(context)
+                                audit(context)
+                            }
                             else {
                                 alarm(context).cancel(refreshIntent(context))
-                                context.getSystemService(JobScheduler::class.java).cancel(PERIODIC)
+                                context.getSystemService(JobScheduler::class.java).apply { cancel(PERIODIC); cancel(AUDIT) }
                             }
                             response.success(null)
                         }
@@ -222,22 +226,53 @@ internal object ReminderHost {
     private fun expiresAt(item: JSONObject) =
         minOf(item.optLong("at"), item.optLong("event")) + ALLOWED_LATENESS
 
+    // All mutation paths run on the Android main looper (receiver, job, channel).
+    // A stored token describes intent, not proof of a live AlarmManager record.
     private fun currentRegistrations(context: Context): JSONObject {
         val entries = registered(context)
-        val exactNow = exact(context)
-        val store = prefs(context)
-        if (store.contains("exact") && store.getBoolean("exact", false) != exactNow) {
-            for (id in entries.keys()) alarm(context).cancel(alarmIntent(context, id, null))
-            check(store.edit().putBoolean("exact", exactNow).putString("entries", "{}").commit())
-            return JSONObject()
+        for (id in entries.keys()) {
+            val item = entries.optJSONObject(id) ?: continue
+            if (item.optBoolean("retry")) item.put("token", "")
         }
         return entries
+    }
+
+    private fun arm(context: Context, item: JSONObject): String {
+        val at = item.getLong("at")
+        val operation = alarmIntent(context, item.getString("id"), item.getString("token"))
+        val alarms = alarm(context)
+        if (exact(context)) {
+            try {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, operation)
+                return "exact"
+            } catch (_: SecurityException) {
+                // Access can be revoked between the check and registration.
+            }
+        }
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, operation)
+        return "inexact"
+    }
+
+    private fun install(context: Context, entries: JSONObject, pending: List<JSONObject>): Int {
+        var errors = 0
+        for (item in pending) {
+            try {
+                item.put("mode", arm(context, item))
+                item.remove("retry")
+            } catch (_: RuntimeException) {
+                item.put("retry", true)
+                errors++
+            }
+        }
+        check(prefs(context).edit().putString("entries", entries.toString())
+            .putBoolean("exact", exact(context)).putInt("errors", errors).commit())
+        return errors
     }
 
     private fun reconcile(context: Context, cancel: List<*>, upsert: List<*>): Int {
         require(cancel.size <= 2000 && upsert.size <= 2000)
         val entries=registered(context)
-        var errors=0
+        val pending = mutableListOf<JSONObject>()
         for (value in cancel) {
             val id=value as? String ?: continue
             if (!id.matches(Regex("[a-f0-9]{32}"))) continue
@@ -254,33 +289,24 @@ internal object ReminderHost {
             val item= JSONObject(value as? String ?: continue)
             val id=item.optString("id")
             val token=item.optString("token")
-            val at=item.optLong("at")
             if (!id.matches(Regex("[a-f0-9]{32}")) || !token.matches(Regex("[a-f0-9]{64}")) ||
                 item.optString("kind") !in kinds ||
                 System.currentTimeMillis() >= expiresAt(item)) continue
-            try {
-                val previous=entries.optJSONObject(id)
-                if (history.has(token) ||
-                    previous?.optString("token") == token && previous.optBoolean("delivered")) continue
-                if (previous != null && previous.optString("token") != token) {
-                    alarm(context).cancel(alarmIntent(context, id, null))
-                    manager(context).cancel(id, 7001)
-                    entries.remove(id)
-                }
-                val intent=alarmIntent(context,id,token)
-                try {
-                    if (exact(context)) alarm(context).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,intent)
-                    else alarm(context).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,intent)
-                } catch (_: SecurityException) {
-                    alarm(context).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,intent)
-                }
-                entries.put(id,item)
-            } catch (_: RuntimeException) { errors++ }
+            val previous = entries.optJSONObject(id)
+            if (previous != null && previous.optString("token") != token) {
+                alarm(context).cancel(alarmIntent(context, id, null))
+                manager(context).cancel(id, 7001)
+                entries.remove(id)
+            }
+            if (history.has(token) || previous?.optString("token") == token &&
+                previous.optBoolean("delivered")) continue
+            entries.put(id, item.put("retry", true))
+            pending.add(item)
         }
-        check(prefs(context).edit().putString("entries",entries.toString())
-            .putString("zone", TimeZone.getDefault().id)
-            .putBoolean("exact", exact(context)).putInt("errors", errors).commit())
-        return errors
+        // Write ahead. A killed process leaves enough information to repair.
+        check(prefs(context).edit().putString("entries", entries.toString())
+            .putString("zone", TimeZone.getDefault().id).commit())
+        return install(context, entries, pending)
     }
 
     private fun alarmIntent(context: Context,id: String,token: String?): PendingIntent =
@@ -299,6 +325,12 @@ internal object ReminderHost {
         }
         alarm(context).set(AlarmManager.RTC,next.timeInMillis,refreshIntent(context))
         val jobs = context.getSystemService(JobScheduler::class.java)
+        if (jobs.getPendingJob(AUDIT) == null) {
+            val job = JobInfo.Builder(AUDIT, ComponentName(context, SyncJobService::class.java))
+                .setPeriodic(60 * MINUTE_MS).setPersisted(true).build()
+            prefs(context).edit().putBoolean("auditScheduled",
+                jobs.schedule(job) == JobScheduler.RESULT_SUCCESS).apply()
+        }
         if (jobs.getPendingJob(PERIODIC) == null) {
             jobs.schedule(JobInfo.Builder(PERIODIC, ComponentName(context, SyncJobService::class.java))
                 .setPeriodic(24L * 60 * 60 * 1000).setPersisted(true).build())
@@ -313,32 +345,68 @@ internal object ReminderHost {
             .setMinimumLatency(1000).setOverrideDeadline(60_000).build())
     }
 
+    // Re-arm upcoming entries with the SAME PendingIntent. Android replaces the
+    // old registration atomically. Never infer an alarm exists from FLAG_NO_CREATE.
+    fun audit(context: Context, force: Boolean = false) {
+        if (!enabled(context)) return
+        val store = prefs(context)
+        if (store.contains("zone") && store.getString("zone", null) != TimeZone.getDefault().id) {
+            enqueue(context)
+            return
+        }
+        val now = System.currentTimeMillis()
+        val previous = store.getLong("lastAudit", 0L)
+        val all = force || store.getBoolean("exact", false) != exact(context)
+        if (!all && now - previous in 0L until 5 * MINUTE_MS) return
+        val entries = registered(context)
+        val history = delivered(context)
+        val pending = mutableListOf<JSONObject>()
+        val due = mutableListOf<JSONObject>()
+        for (id in entries.keys().asSequence().toList()) {
+            val item = entries.optJSONObject(id) ?: continue
+            if (item.optBoolean("delivered") || history.has(item.optString("token"))) continue
+            val delta = item.optLong("at") - now
+            when {
+                now >= expiresAt(item) -> {
+                    alarm(context).cancel(alarmIntent(context, id, null))
+                    entries.remove(id)
+                }
+                delta <= 0 -> due.add(item)
+                all || item.optBoolean("retry") || delta <= 6 * 60 * MINUTE_MS -> pending.add(item)
+            }
+        }
+        val failures = install(context, entries, pending)
+        store.edit().putLong("lastAudit", now).putInt("auditCount", pending.size)
+            .putInt("auditErrors", failures).apply()
+        // Reuse the receiver's freshness, permission, receipt and dedup checks.
+        // Never replay a backlog in bulk.
+        for (item in due.sortedByDescending { it.optLong("at") }.take(3)) {
+            receive(context, Intent(ALARM, Uri.parse("studyflow://reminder/" + item.getString("id")))
+                .putExtra("token", item.getString("token")), recovery = true)
+        }
+    }
+
     private fun restore(context: Context, preserveTimes: Boolean) {
         val store = prefs(context)
-        val entries = registered(context)
-        val surviving = JSONObject()
-        val pending = mutableListOf<String>()
-        val sameZone = store.getString("zone", null) == TimeZone.getDefault().id
-        for (id in entries.keys()) {
-            val item = entries.optJSONObject(id) ?: continue
-            if (item.optBoolean("delivered")) {
-                surviving.put(id, item)
-                continue
+        if (!enabled(context)) return
+        if (!preserveTimes || store.getString("zone", null) != TimeZone.getDefault().id) {
+            // Civil times have to be recomputed by the domain planner.
+            val entries = registered(context)
+            for (id in entries.keys().asSequence().toList()) {
+                if (entries.optJSONObject(id)?.optBoolean("delivered") == true) continue
+                alarm(context).cancel(alarmIntent(context, id, null))
+                entries.remove(id)
             }
-            alarm(context).cancel(alarmIntent(context,id,null))
-            if (preserveTimes && sameZone) pending.add(item.toString())
+            check(store.edit().putString("entries", entries.toString())
+                .putString("zone", TimeZone.getDefault().id).commit())
+        } else {
+            audit(context, force = true)
         }
-        // Persist invalidation before attempting recovery. The Dart job can
-        // still rebuild any entries we fail to register from local business data.
-        check(store.edit().putString("entries", surviving.toString())
-            .putBoolean("exact", exact(context)).commit())
-        if (enabled(context) && pending.isNotEmpty()) {
-            for (batch in pending.chunked(250)) reconcile(context, emptyList<String>(), batch)
-        }
+        maintenance(context)
         enqueue(context)
     }
 
-    fun receive(context: Context,intent: Intent) {
+    fun receive(context: Context,intent: Intent, recovery: Boolean = false) {
         when (intent.action) {
             ALARM -> {
                 val id=intent.data?.lastPathSegment ?: return
@@ -364,6 +432,11 @@ internal object ReminderHost {
                     alarmOutcome(context, "stale")
                     return
                 }
+                if (now < item.optLong("at")) {
+                    install(context, entries, listOf(item))
+                    alarmOutcome(context, "early_rearmed")
+                    return
+                }
                 if (now >= expiresAt(item)) {
                     alarmOutcome(context, "expired")
                     entries.remove(id)
@@ -379,15 +452,19 @@ internal object ReminderHost {
                     if (now < starts) "事项即将开始或截止" else "事项已到开始或截止时间"
                 }
                 val submitted = enabled(context) && post(context, id, kind, item.optString("title"), body, event)
-                alarmOutcome(context, if (submitted) "submitted" else "blocked")
+                alarmOutcome(context, when {
+                    !submitted -> "blocked"
+                    recovery -> "recovered"
+                    else -> "submitted"
+                })
                 if (submitted) {
                     item.put("delivered", true)
                     val receipt = if (kind == "todo" || milestone.isNotEmpty()) item else null
                     saveDelivery(context, delivered(context), token, entries, receipt)
                     if (receipt != null) enqueue(context)
                 } else {
-                    entries.remove(id)
-                    prefs(context).edit().putString("entries", entries.toString()).apply()
+                    // A temporary permission/channel denial is not a delivery.
+                    prefs(context).edit().remove("lastAudit").apply()
                 }
             }
             REFRESH -> if (enabled(context)) {

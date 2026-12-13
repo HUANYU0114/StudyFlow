@@ -70,6 +70,16 @@ class SyncJobService : JobService() {
     private val cancelTimeout = Runnable { finish() }
 
     override fun onStartJob(parameters: JobParameters): Boolean {
+        if (parameters.jobId == ReminderHost.AUDIT) {
+            // Independent of the Flutter engine and any concurrent sync job.
+            try {
+                ReminderHost.audit(this, force = false)
+            } catch (_: RuntimeException) {
+                main.post { jobFinished(parameters, true) }
+                return true
+            }
+            return false
+        }
         if (parameters.jobId == EducationSchedule.JOB) {
             try {
                 EducationSchedule.markDue(this, parameters.extras.getLong("eligible", -1L))
