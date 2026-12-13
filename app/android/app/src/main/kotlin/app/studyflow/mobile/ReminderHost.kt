@@ -8,6 +8,7 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -19,9 +20,10 @@ internal object ReminderHost {
     const val JOB = 7001
     private const val PERIODIC = 7002
     const val AUDIT = 7003
+    const val CHECK = 7004
     fun handles(job: Int) = job == JOB || job == PERIODIC
     private const val MINUTE_MS = 60_000L
-    private const val ALLOWED_LATENESS = 30 * MINUTE_MS
+    private const val ALLOWED_LATENESS = ReminderAuditPolicy.LATE
     private const val ALARM = "app.studyflow.mobile.REMINDER_ALARM"
     private const val REFRESH = "app.studyflow.mobile.REMINDER_REFRESH"
     private const val CHANNEL = "app.studyflow.mobile/reminders"
@@ -61,6 +63,12 @@ internal object ReminderHost {
                             "alarmResult" to (prefs(context).getString("alarmResult", "") ?: ""),
                             "postResult" to (prefs(context).getString("postResult", "") ?: ""),
                             "lastPost" to prefs(context).getLong("lastPost", 0L),
+                            "auditPending" to (context.getSystemService(JobScheduler::class.java)
+                                .getPendingJob(AUDIT) != null),
+                            "lastAudit" to prefs(context).getLong("lastAudit", 0L),
+                            "auditCount" to prefs(context).getInt("auditCount", 0),
+                            "lastRecovery" to prefs(context).getLong("lastRecovery", 0L),
+                            "manufacturer" to Build.MANUFACTURER,
                             "businessCandidates" to prefs(context).getInt("businessCandidates", 0),
                             "exact" to exact(context),
                             "count" to registered(context).length(),
@@ -90,6 +98,11 @@ internal object ReminderHost {
                                 activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                                 activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),7001)
                             }
+                            response.success(null)
+                        }
+                        "appSettings" -> {
+                            activity?.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + context.packageName)))
                             response.success(null)
                         }
                         "notificationSettings" -> {
@@ -167,10 +180,14 @@ internal object ReminderHost {
                             if (enabled(context)) {
                                 maintenance(context)
                                 audit(context)
-                            }
-                            else {
+                                scheduleCheck(context)
+                            } else {
                                 alarm(context).cancel(refreshIntent(context))
-                                context.getSystemService(JobScheduler::class.java).apply { cancel(PERIODIC); cancel(AUDIT) }
+                                context.getSystemService(JobScheduler::class.java).apply {
+                                    cancel(PERIODIC)
+                                    cancel(AUDIT)
+                                    cancel(CHECK)
+                                }
                             }
                             response.success(null)
                         }
@@ -265,7 +282,9 @@ internal object ReminderHost {
             }
         }
         check(prefs(context).edit().putString("entries", entries.toString())
-            .putBoolean("exact", exact(context)).putInt("errors", errors).commit())
+            .putInt("errors", entries.keys().asSequence().count {
+                entries.optJSONObject(it)?.optBoolean("retry") == true
+            }).commit())
         return errors
     }
 
@@ -294,7 +313,9 @@ internal object ReminderHost {
                 System.currentTimeMillis() >= expiresAt(item)) continue
             val previous = entries.optJSONObject(id)
             if (previous != null && previous.optString("token") != token) {
-                alarm(context).cancel(alarmIntent(context, id, null))
+                // A new registration replaces the same alarm identity. Only
+                // cancel explicitly if the replacement has already been sent.
+                if (history.has(token)) alarm(context).cancel(alarmIntent(context, id, null))
                 manager(context).cancel(id, 7001)
                 entries.remove(id)
             }
@@ -345,9 +366,49 @@ internal object ReminderHost {
             .setMinimumLatency(1000).setOverrideDeadline(60_000).build())
     }
 
+    // One cancellable check for the entire queue, not one job per alarm.
+    // Delivery moves it to the next pending item, so normally it never runs.
+    fun scheduleCheck(context: Context, reset: Boolean = false) {
+        // Losing this optional check must never abort a successful alarm delivery.
+        try {
+            updateCheck(context, reset)
+        } catch (_: RuntimeException) {
+            prefs(context).edit().putBoolean("checkScheduled", false).apply()
+        }
+    }
+
+    private fun updateCheck(context: Context, reset: Boolean) {
+        val jobs = context.getSystemService(JobScheduler::class.java)
+        val store = prefs(context)
+        val now = System.currentTimeMillis()
+        val last = store.getLong("lastCheck", 0L)
+        val entries = registered(context)
+        val next = if (!enabled(context)) null else entries.keys().asSequence()
+            .mapNotNull { entries.optJSONObject(it) }
+            .filterNot { it.optBoolean("delivered") }
+            .mapNotNull { ReminderAuditPolicy.checkAt(it.optLong("at"), now, last) }
+            .minOrNull()
+        val active = jobs.getPendingJob(CHECK)
+        // Leave an eligible job alone while the OS is waiting for a slot.
+        if (!reset && active != null && active.extras.getLong("due") <= now && enabled(context)) return
+        if (next == null) {
+            if (active != null) jobs.cancel(CHECK)
+            return
+        }
+        if (!reset && active?.extras?.getLong("due") == next) return
+        val delay = next - now
+        val job = JobInfo.Builder(CHECK, ComponentName(context, SyncJobService::class.java))
+            .setExtras(PersistableBundle().apply { putLong("due", next) })
+            .setMinimumLatency(delay)
+            .setOverrideDeadline(delay + 6 * MINUTE_MS)
+            .build()
+        store.edit().putBoolean("checkScheduled",
+            jobs.schedule(job) == JobScheduler.RESULT_SUCCESS).apply()
+    }
+
     // Re-arm upcoming entries with the SAME PendingIntent. Android replaces the
     // old registration atomically. Never infer an alarm exists from FLAG_NO_CREATE.
-    fun audit(context: Context, force: Boolean = false) {
+    fun audit(context: Context, force: Boolean = false, checkpoint: Boolean = false) {
         if (!enabled(context)) return
         val store = prefs(context)
         if (store.contains("zone") && store.getString("zone", null) != TimeZone.getDefault().id) {
@@ -355,32 +416,38 @@ internal object ReminderHost {
             return
         }
         val now = System.currentTimeMillis()
+        if (checkpoint) store.edit().putLong("lastCheck", now).apply()
         val previous = store.getLong("lastAudit", 0L)
         val all = force || store.getBoolean("exact", false) != exact(context)
-        if (!all && now - previous in 0L until 5 * MINUTE_MS) return
+        if (!checkpoint && !all && now - previous in 0L until 5 * MINUTE_MS) return
         val entries = registered(context)
         val history = delivered(context)
         val pending = mutableListOf<JSONObject>()
         val due = mutableListOf<JSONObject>()
         for (id in entries.keys().asSequence().toList()) {
             val item = entries.optJSONObject(id) ?: continue
-            if (item.optBoolean("delivered") || history.has(item.optString("token"))) continue
-            val delta = item.optLong("at") - now
-            when {
-                now >= expiresAt(item) -> {
+            val action = ReminderAuditPolicy.action(
+                now, item.optLong("at"), item.optLong("event"),
+                item.optBoolean("delivered") || history.has(item.optString("token")),
+                all || item.optBoolean("retry")
+            )
+            when (action) {
+                ReminderAuditPolicy.Action.EXPIRE -> {
                     alarm(context).cancel(alarmIntent(context, id, null))
                     entries.remove(id)
                 }
-                delta <= 0 -> due.add(item)
-                all || item.optBoolean("retry") || delta <= 6 * 60 * MINUTE_MS -> pending.add(item)
+                ReminderAuditPolicy.Action.DELIVER -> due.add(item)
+                ReminderAuditPolicy.Action.ARM -> pending.add(item)
+                ReminderAuditPolicy.Action.IGNORE -> Unit
             }
         }
         val failures = install(context, entries, pending)
-        store.edit().putLong("lastAudit", now).putInt("auditCount", pending.size)
+        store.edit().putBoolean("exact", exact(context))
+            .putLong("lastAudit", now).putInt("auditCount", pending.size)
             .putInt("auditErrors", failures).apply()
         // Reuse the receiver's freshness, permission, receipt and dedup checks.
         // Never replay a backlog in bulk.
-        for (item in due.sortedByDescending { it.optLong("at") }.take(3)) {
+        for (item in due.sortedByDescending { it.optLong("at") }.take(ReminderAuditPolicy.MAX_RECOVERY)) {
             receive(context, Intent(ALARM, Uri.parse("studyflow://reminder/" + item.getString("id")))
                 .putExtra("token", item.getString("token")), recovery = true)
         }
@@ -403,6 +470,7 @@ internal object ReminderHost {
             audit(context, force = true)
         }
         maintenance(context)
+        scheduleCheck(context, reset = true)
         enqueue(context)
     }
 
@@ -433,8 +501,8 @@ internal object ReminderHost {
                     return
                 }
                 if (now < item.optLong("at")) {
-                    install(context, entries, listOf(item))
-                    alarmOutcome(context, "early_rearmed")
+                    val errors = install(context, entries, listOf(item))
+                    alarmOutcome(context, if (errors == 0) "early_rearmed" else "retry")
                     return
                 }
                 if (now >= expiresAt(item)) {
@@ -452,15 +520,16 @@ internal object ReminderHost {
                     if (now < starts) "事项即将开始或截止" else "事项已到开始或截止时间"
                 }
                 val submitted = enabled(context) && post(context, id, kind, item.optString("title"), body, event)
-                alarmOutcome(context, when {
-                    !submitted -> "blocked"
-                    recovery -> "recovered"
-                    else -> "submitted"
-                })
+                if (!recovery) alarmOutcome(context, if (submitted) "submitted" else "blocked")
                 if (submitted) {
                     item.put("delivered", true)
                     val receipt = if (kind == "todo" || milestone.isNotEmpty()) item else null
                     saveDelivery(context, delivered(context), token, entries, receipt)
+                    if (recovery) {
+                        prefs(context).edit().putLong("lastRecovery", now).apply()
+                    } else {
+                        scheduleCheck(context)
+                    }
                     if (receipt != null) enqueue(context)
                 } else {
                     // A temporary permission/channel denial is not a delivery.

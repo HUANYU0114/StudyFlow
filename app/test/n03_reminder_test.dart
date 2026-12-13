@@ -94,6 +94,17 @@ void main() {
     await updates.close();
   });
 
+  test('backgrounding immediately flushes a pending change once', () async {
+    await DriftLocalItemRepository(db).add(todo(120));
+    final completed = updates.stream.first;
+    runtime.kick();
+    runtime.flushPending();
+    runtime.flushPending();
+    await completed.timeout(const Duration(seconds: 3));
+    expect(operations, ['upsert']);
+    expect(scheduled.values.single['at'], todo(120).startsAtUtcMs);
+  });
+
   test(
     'sync add, edit, replay and tombstone reconcile Android from Drift watches',
     () async {

@@ -139,6 +139,7 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
             state == AppLifecycleState.inactive;
         final resident = _isWindowsResident(state);
         if (!visible && !resident) _minuteTimer?.cancel();
+        if (state == AppLifecycleState.paused) _reminders?.flushPending();
         _sync.setForeground(visible);
         _educationUpdates?.setForeground(
           state == AppLifecycleState.resumed || Platform.isWindows && visible,

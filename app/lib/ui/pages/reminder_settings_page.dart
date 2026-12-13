@@ -118,6 +118,9 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
       'blocked' => '未提交，请检查权限及渠道',
       'permission' => '通知权限关闭',
       'channel' => '分类渠道关闭',
+      'retry' => '登记失败，等待下次核验',
+      'early_rearmed' => '系统提前触发，已重新安排',
+      'missing_registration' => '已找不到对应提醒',
       'expired' => '提醒已超出有效期',
       'stale' => '已取消或重复',
       _ => '提交失败',
@@ -495,6 +498,28 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
         SettingsSection(
           title: 'Android 调度与投递',
           children: [
+            ListTile(
+              title: const Text('锁屏后收不到提醒？'),
+              subtitle: Text(
+                const {'vivo', 'iqoo'}.contains(
+                      _status['manufacturer']?.toString().toLowerCase(),
+                    )
+                    ? '请在系统设置中搜索「自启动管理」，允许学序自启动，再检查「允许后台耗电」。两项需分别设置。点此查看应用信息。'
+                    : '请检查系统的自启动、后台耗电和锁屏通知设置。精确闹钟权限只控制调度时间。点此查看应用信息。',
+              ),
+              onTap: _busy
+                  ? null
+                  : () => _perform(
+                      () => AndroidReminderRuntime.nativeAction('appSettings'),
+                    ),
+            ),
+            ListTile(
+              title: const Text('后台提醒核验'),
+              subtitle: Text(
+                '${_status['auditPending'] == true ? '已安排定期核验' : '尚未安排定期核验'} · 最近核验 ${_diagnosticTime('lastAudit')}\n'
+                '上次重新登记 ${_status['auditCount'] ?? 0} 条 · 最近补发 ${_diagnosticTime('lastRecovery')}',
+              ),
+            ),
             SwitchListTile(
               title: const Text('教务待更新通知'),
               subtitle: const Text('后台任务到期时提醒打开学序。同一期最多提醒一次。'),
@@ -517,7 +542,7 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
             ListTile(
               title: const Text('定时事项提醒'),
               subtitle: Text(
-                '本机登记 ${_status['count'] ?? 0} 条，登记错误 ${_status['errors'] ?? 0} 条\n'
+                '本机记录 ${_status['count'] ?? 0} 条，登记错误 ${_status['errors'] ?? 0} 条\n'
                 '最近闹钟触发 ${_diagnosticTime('lastAlarmTrigger')} · ${_deliveryResult(_status['alarmResult'])}',
               ),
             ),

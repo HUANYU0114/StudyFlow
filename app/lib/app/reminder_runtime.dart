@@ -48,6 +48,13 @@ class AndroidReminderRuntime implements ReminderTransport {
     });
   }
 
+  // Do not strand a just-edited reminder in the debounce timer on backgrounding.
+  void flushPending() {
+    if (_disposed || _pending?.isActive != true) return;
+    _pending?.cancel();
+    unawaited(update().catchError((Object _) {}));
+  }
+
   void dispose() {
     _disposed = true;
     _pending?.cancel();

@@ -70,10 +70,13 @@ class SyncJobService : JobService() {
     private val cancelTimeout = Runnable { finish() }
 
     override fun onStartJob(parameters: JobParameters): Boolean {
-        if (parameters.jobId == ReminderHost.AUDIT) {
+        val checkDue = parameters.jobId == ReminderHost.CHECK
+        if (parameters.jobId == ReminderHost.AUDIT || checkDue) {
             // Independent of the Flutter engine and any concurrent sync job.
             try {
-                ReminderHost.audit(this, force = false)
+                ReminderHost.audit(this, checkpoint = checkDue)
+                // Let this JobScheduler callback finish before replacing its ID.
+                main.post { ReminderHost.scheduleCheck(applicationContext, reset = checkDue) }
             } catch (_: RuntimeException) {
                 main.post { jobFinished(parameters, true) }
                 return true
