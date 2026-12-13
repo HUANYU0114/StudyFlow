@@ -43,7 +43,7 @@ class ReminderRules {
          for (final entry in offsets.entries)
            entry.key: _validatedOffsets(entry.value),
        });
-  static const maxMinutes = 7 * 24 * 60;
+  static const maxMinutes = LocalItem.maxReminderMinutes;
   static List<int> _validatedOffsets(Iterable<int> minutes) =>
       List.unmodifiable(
         minutes.where((value) => value >= 0 && value <= maxMinutes).toSet(),

@@ -137,6 +137,26 @@ void main() {
       expect(partial.incomplete, RoomStatus.invalid);
     },
   );
+  testWidgets(
+    'expired classroom session asks for a new login without retrying',
+    (tester) async {
+      const channel = MethodChannel('app.studyflow.mobile/education');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var calls = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls++;
+        return 'expired';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const MaterialApp(home: FreeClassroomPage()));
+      await tester.tap(find.text('查询空闲教室'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('认证已失效'), findsOneWidget);
+      expect(find.textContaining('官方访问受限'), findsNothing);
+      expect(calls, 1);
+    },
+  );
+
   testWidgets('restriction is visible with the affected site and HTTP status', (
     tester,
   ) async {
@@ -154,6 +174,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.textContaining('教室服务 HTTP 412'), findsOneWidget);
     expect(find.text('重新查询'), findsOneWidget);
+    expect(find.textContaining('请等待服务恢复'), findsOneWidget);
+    expect(find.textContaining('独立的服务认证'), findsOneWidget);
+    expect(find.textContaining('认证已失效'), findsNothing);
   });
   testWidgets(
     'two campuses filter locally and restore without another portal visit',

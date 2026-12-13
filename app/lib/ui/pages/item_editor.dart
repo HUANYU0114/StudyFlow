@@ -98,6 +98,7 @@ class _ItemEditorState extends ConsumerState<_ItemEditor> {
     _courseId = item?.courseId;
     _notes = TextEditingController(text: item?.notes);
     if (item == null) {
+      _reminder = LocalItem.defaultReminderMinutes;
       if (widget.initialDay case final day?) {
         _date = civilDay(day);
       } else if (!_todo) {
@@ -238,7 +239,12 @@ class _ItemEditorState extends ConsumerState<_ItemEditor> {
       repeatEndDayOffset: _repeat != null && end != null
           ? finishDate!.difference(date!).inDays
           : null,
-      reminderMinutes: _reminder,
+      reminderMinutes: existing == null
+          ? LocalItem.newReminder(
+              start?.millisecondsSinceEpoch,
+              minutes: _reminder!,
+            )
+          : _reminder,
       subtasks: [
         for (final task in _subtasks)
           if (task.text.text.trim().isNotEmpty)
@@ -803,9 +809,19 @@ class _ItemEditorState extends ConsumerState<_ItemEditor> {
       const SizedBox(height: 10),
       DropdownButtonFormField<int>(
         initialValue: _reminder,
-        decoration: const InputDecoration(labelText: '提醒', helperText: '保存在本机'),
+        decoration: InputDecoration(
+          labelText: '提醒',
+          helperText: widget.item == null && (_allDay || _start == null)
+              ? '设置开始或截止时间后生效'
+              : '按本机通知权限和分类开关执行',
+        ),
         items: [
-          const DropdownMenuItem(child: Text('无提醒')),
+          if (widget.item != null)
+            const DropdownMenuItem(child: Text('沿用分类设置')),
+          const DropdownMenuItem(
+            value: LocalItem.reminderOff,
+            child: Text('无提醒'),
+          ),
           for (final minutes in {
             0,
             5,
@@ -813,7 +829,8 @@ class _ItemEditorState extends ConsumerState<_ItemEditor> {
             30,
             60,
             1440,
-            ?_reminder,
+            if (_reminder != null && _reminder != LocalItem.reminderOff)
+              _reminder!,
           }.toList()..sort())
             DropdownMenuItem(
               value: minutes,

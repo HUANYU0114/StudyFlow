@@ -10,9 +10,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>StudyFlow.Widget</AssemblyName>
     <RootNamespace>StudyFlow.Widget</RootNamespace>
-    <Version>0.8.10</Version>
-    <FileVersion>0.8.10.8011</FileVersion>
-    <InformationalVersion>0.8.10+8011</InformationalVersion>
+    <Version>0.10.0</Version>
+    <FileVersion>0.10.0.10001</FileVersion>
+    <InformationalVersion>0.10.0+10001</InformationalVersion>
     <Product>学序 StudyFlow</Product>
     <Description>桌面层日程组件（考试 / 日程 / 待办）</Description>
     <!-- 抽屉必须能在未安装 .NET 桌面运行时的机器上启动：

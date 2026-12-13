@@ -406,6 +406,7 @@ class OfficialImportService {
             civilDate: item.civilDate,
             startsAtUtcMs: item.startsAtUtcMs,
             endsAtUtcMs: item.endsAtUtcMs,
+            reminderMinutes: LocalItem.newReminder(item.startsAtUtcMs),
             location: item.location,
             updatedAtUtcMs: item.updatedAtUtcMs,
             courseId: sameCourse,

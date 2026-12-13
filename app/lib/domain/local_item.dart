@@ -75,6 +75,15 @@ class LocalItem {
   final int? repeatStartMinute;
   final int? repeatEndMinute;
   final int? repeatEndDayOffset;
+  // Null means inherit the category. An out-of-range offset also disables
+  // delivery on older clients without changing the sync or storage format.
+  static const maxReminderMinutes = 7 * 24 * 60;
+  static const reminderOff = maxReminderMinutes + 1;
+  static const defaultReminderMinutes = 30;
+
+  static int newReminder(int? start, {int minutes = defaultReminderMinutes}) =>
+      start == null ? reminderOff : minutes;
+
   final int? reminderMinutes;
   final List<Subtask> subtasks;
 

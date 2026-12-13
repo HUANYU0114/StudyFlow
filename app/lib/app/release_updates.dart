@@ -11,7 +11,7 @@ import 'providers.dart';
 
 const currentRelease = String.fromEnvironment(
   'STUDYFLOW_RELEASE_VERSION',
-  defaultValue: '0.9.0+9001',
+  defaultValue: '0.10.0+10001',
 );
 const _repository = 'HUANYU0114/StudyFlow';
 final releasesPage = Uri.https('github.com', '/$_repository/releases');

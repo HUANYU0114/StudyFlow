@@ -31,6 +31,30 @@ Map<String, Object?> _release(
 };
 
 void main() {
+  test('formal downloads support encoded build numbers on both platforms', () {
+    const names = [
+      'StudyFlow-Android-arm64-0.10.0+10001.apk',
+      'StudyFlow-Windows-x64-0.10.0+10001-Setup.exe',
+      'SHA256SUMS.txt',
+    ];
+    final entry = _release('v0.10.0', downloads: names);
+    for (final asset in entry['assets'] as List) {
+      asset['browser_download_url'] = (asset['browser_download_url'] as String)
+          .replaceAll('+', '%2B');
+    }
+    for (final platform in [ReleasePlatform.android, ReleasePlatform.windows]) {
+      final result = latestPublicRelease([
+        entry,
+        _release('v0.9.0'),
+      ], platform)!;
+      expect(result.version.toString(), '0.10.0');
+      expect(
+        result.download!.pathSegments.last,
+        names[platform == ReleasePlatform.android ? 0 : 1],
+      );
+    }
+  });
+
   test('chooses by SemVer and selects formal platform assets', () {
     final payload = [
       _release('v0.9.9'),
@@ -80,7 +104,7 @@ void main() {
       );
       final automatic = runtime.check();
       final manual = runtime.check(manual: true);
-      pending.complete([_release('v0.10.0')]);
+      pending.complete([_release('v0.10.1')]);
       await Future.wait([automatic, manual]);
       expect(requests, 1);
       final update = runtime.state.update!;

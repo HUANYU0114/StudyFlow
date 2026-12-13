@@ -504,7 +504,7 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
                 const {'vivo', 'iqoo'}.contains(
                       _status['manufacturer']?.toString().toLowerCase(),
                     )
-                    ? '请在系统设置中搜索「自启动管理」，允许学序自启动，再检查「允许后台耗电」。两项需分别设置。点此查看应用信息。'
+                    ? '请在系统设置中为当前安装的学序分别检查「允许自启动」和「允许后台耗电」。可搜索「自启动管理」。测试版的权限不会自动授予正式版。点此查看应用信息。'
                     : '请检查系统的自启动、后台耗电和锁屏通知设置。精确闹钟权限只控制调度时间。点此查看应用信息。',
               ),
               onTap: _busy

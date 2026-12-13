@@ -171,6 +171,7 @@ void main() {
     () async {
       await apply(await preview(exams: exam(room: '长安校区')));
       final before = (await local.listActive()).single;
+      expect(before.reminderMinutes, 30);
       await local.add(
         LocalItem(
           id: 'deleted-legacy-exam',
@@ -190,7 +191,7 @@ void main() {
       );
       await db.customStatement(
         'UPDATE local_items SET notes=?, reminder_minutes=? WHERE id=?',
-        ['保留个人备注', 30, before.id],
+        ['保留个人备注', 15, before.id],
       );
 
       final plan = await preview(exams: fullExamWithoutFinishedFlag);
@@ -204,7 +205,7 @@ void main() {
       expect(after.id, before.id);
       expect(after.location, '长安校区 测试楼 测试-104');
       expect(after.notes, '保留个人备注');
-      expect(after.reminderMinutes, 30);
+      expect(after.reminderMinutes, 15);
       expect(
         (await local.listImportedExams()).where(
           (row) => row.deletedAtUtcMs != null,

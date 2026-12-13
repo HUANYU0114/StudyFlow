@@ -58,28 +58,6 @@ class EducationActivity : Activity() {
         return uri.scheme == "https" && uri.userInfo == null && uri.port in setOf(-1, 443)
     }
 
-    // Never log URLs, form values or account identifiers.
-    private fun traceRoom(stage: String, uri: Uri) {
-        if (roomScript == null || applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
-        val page = when {
-            educationPortalReady(uri) -> "portal-ready"
-            uri.host == "ecampus.nwpu.edu.cn" -> "portal"
-            uri.host == "uis.nwpu.edu.cn" -> "auth"
-            uri.host == roomHost && uri.path == "/ui/leisureClassroom" -> "overview"
-            uri.host == roomHost && uri.path == "/login/cas" -> "callback"
-            uri.host == roomHost && uri.path in setOf("/login", "/cas/login", "/auth", "/cas") -> "service-auth"
-            uri.host == roomHost && uri.path.orEmpty().startsWith("/ui") -> "service"
-            uri.host == roomHost -> "other-service-path"
-            uri.toString() == "about:blank" -> "blank"
-            else -> "other"
-        }
-        val trace = java.io.File(cacheDir, "room-stages.txt")
-        runCatching {
-            if (trace.length() > 4096L) trace.writeText("")
-            trace.appendText("$stage $page\n")
-        }
-    }
-
     private fun roomDone(value: String) {
         if (isFinishing || isDestroyed) return
         navigation++
@@ -100,7 +78,6 @@ class EducationActivity : Activity() {
             if (enteredRoom || isFinishing || isDestroyed || epoch != navigation || popups.isNotEmpty()) return@evaluateJavascript
             if (ready == "true" && browser.url?.let(Uri::parse)?.let(::educationPortalReady) == true) {
                 enteredRoom = true
-                traceRoom("auto-entry", Uri.parse(educationPortal))
                 browser.loadUrl("https://idle-classroom.nwpu.edu.cn/ui/")
             } else browser.postDelayed({ enterFromPortal(epoch, remaining - 1) }, 600)
         }
@@ -123,7 +100,6 @@ class EducationActivity : Activity() {
                         }
                         if (blank == "true" && roomBlankSince > 0L &&
                             SystemClock.elapsedRealtime() - roomBlankSince > 15000L) {
-                            traceRoom("blank-page", uri)
                             roomDone("invalid")
                         } else later()
                     }
@@ -274,7 +250,6 @@ class EducationActivity : Activity() {
                     return true
                 }
                 if (!request.isForMainFrame) return uri.scheme != "https"
-                traceRoom("navigate", uri)
                 if (allowed(uri) || (!main && uri.toString() == "about:blank")) return false
                 return true
             }
@@ -283,7 +258,6 @@ class EducationActivity : Activity() {
                 val uri = Uri.parse(url)
                 roomBlankSince = 0L
                 if (uri.host == roomHost) enteredRoom = true
-                traceRoom("start", uri)
                 if (!allowed(uri) && (main || url != "about:blank")) {
                     view.stopLoading()
                     return
@@ -304,7 +278,6 @@ class EducationActivity : Activity() {
                 if (roomScript != null) {
                     if (request.isForMainFrame || (request.url.host == roomHost &&
                         request.url.path.orEmpty().startsWith("/api/idleclassroom/"))) {
-                        traceRoom("http-" + response.statusCode, request.url)
                         roomDone(when (response.statusCode) {
                             403, 412, 429 -> {
                                 val site = when (request.url.host) {
@@ -350,7 +323,6 @@ class EducationActivity : Activity() {
                         portalEpoch = navigation
                         enterFromPortal(navigation)
                     }
-                    traceRoom("finish", uri)
                     observeRoom(view, navigation)
                     return
                 }

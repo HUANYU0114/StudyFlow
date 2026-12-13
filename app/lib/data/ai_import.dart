@@ -633,7 +633,9 @@ class AiImportWorkspace {
       notes: c.clear.contains('notes') ? null : c['notes'] ?? old?.notes,
       courseId: course,
       color: old?.color,
-      reminderMinutes: old?.reminderMinutes,
+      reminderMinutes: old == null
+          ? LocalItem.newReminder(start)
+          : old.reminderMinutes,
       subtasks: old?.subtasks ?? const [],
       completions: old?.completions ?? const {},
       repeat: repeat,

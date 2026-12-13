@@ -53,6 +53,34 @@ void main() {
         now: now,
       );
 
+  test(
+    'explicit off suppresses category fallback and undated defaults are silent',
+    () {
+      expect(LocalItem.newReminder(null), LocalItem.reminderOff);
+      expect(LocalItem.newReminder(1), 30);
+      for (final kind in ItemKind.values) {
+        LocalItem record(int? minutes) => LocalItem(
+          id: kind.name,
+          kind: kind,
+          title: kind.name,
+          source: ItemSource.manual,
+          precision: TimePrecision.minute,
+          completeness: DataCompleteness.complete,
+          civilDate: '2026-12-02',
+          startsAtUtcMs: start.millisecondsSinceEpoch,
+          updatedAtUtcMs: 1,
+          reminderMinutes: minutes,
+        );
+        expect(plan([record(LocalItem.reminderOff)]), isEmpty);
+        expect(plan([record(null)]), isNotEmpty);
+        expect(
+          plan([record(30)]).single.at,
+          start.subtract(const Duration(minutes: 30)),
+        );
+      }
+    },
+  );
+
   test('full query includes off-widget exams and previous-day alarm', () {
     final entries = plan([for (var i = 0; i < 9; i++) exam('exam-$i', start)]);
     expect(entries, hasLength(18));

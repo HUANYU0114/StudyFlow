@@ -188,6 +188,95 @@ void main() {
   }, skip: !Platform.isWindows);
 
   testWidgets(
+    'home opens classroom with independent sign-in notice on both platforms',
+    (tester) async {
+      final desktop = defaultTargetPlatform == TargetPlatform.windows;
+      final size = desktop ? const Size(1280, 800) : const Size(360, 740);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await start(tester, size);
+      await tester.tap(desktop ? find.text('空闲教室') : find.byTooltip('空闲教室'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('独立的服务认证'), findsOneWidget);
+      expect(find.text('查询空闲教室'), findsOneWidget);
+      expect(find.text('友谊校区'), findsOneWidget);
+      expect(find.text('长安校区'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.windows,
+    }),
+  );
+
+  testWidgets(
+    'new timed items default to thirty minutes and off survives an edit',
+    (tester) async {
+      late DriftLocalItemRepository repo;
+      final day = DateTime(2027, 3, 8, 10);
+      await start(
+        tester,
+        const Size(600, 1050),
+        clock: () => day,
+        seed: (db) async {
+          repo = DriftLocalItemRepository(db);
+        },
+      );
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> open(ItemKind kind, {LocalItem? item}) async {
+        openItemEditor(
+          tester.element(control('quick-add').first),
+          kind,
+          initialDay: day,
+          clock: () => day,
+          item: item,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      for (final kind in ItemKind.values) {
+        await open(kind);
+        await tester.enterText(control('item-title'), kind.name);
+        await tap(find.text(kind == ItemKind.todo ? '截止时间' : '开始时间'));
+        await tap(find.text('确定').last);
+        await tap(find.widgetWithText(FilledButton, '保存'));
+        final saved = (await repo.listActive()).singleWhere(
+          (e) => e.title == kind.name,
+        );
+        expect(saved.reminderMinutes, 30);
+        await open(kind, item: saved);
+        await tap(find.text('提前 30 分钟').hitTestable().first);
+        await tap(find.text('无提醒').last);
+        await tap(find.widgetWithText(FilledButton, '保存'));
+        final off = (await repo.listActive()).singleWhere(
+          (e) => e.id == saved.id,
+        );
+        expect(off.reminderMinutes, LocalItem.reminderOff);
+        await open(kind, item: off);
+        await tester.enterText(control('item-title'), 'changed-${kind.name}');
+        await tap(find.widgetWithText(FilledButton, '保存'));
+        expect(
+          (await repo.listActive())
+              .singleWhere((e) => e.id == saved.id)
+              .reminderMinutes,
+          LocalItem.reminderOff,
+        );
+      }
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.windows,
+    }),
+  );
+
+  testWidgets(
     'local exam and schedule changes reach week, month and today',
     (tester) async {
       final now = DateTime.now();

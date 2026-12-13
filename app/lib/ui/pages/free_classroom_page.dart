@@ -286,6 +286,22 @@ class _Page extends State<FreeClassroomPage> {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.secondaryContainer,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          '空闲教室与翱翔教务使用独立的服务认证。首次查询可能需要再次登录翱翔门户。若首次查询失败，请重新进入并完成登录后再次查询。',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSecondaryContainer,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     FilledButton.icon(
                       onPressed: loading
                           ? () => cancel(RoomStatus.cancelled)
