@@ -137,7 +137,7 @@ internal object StudyWidget {
     fun restore(c: Context, old: IntArray, new: IntArray) {
         if (old.size != new.size) return
         val source = prefs(c)
-        val stored = old.mapNotNull { id -> source.getString("style.$id", null)?.let { id to it } }.toMap()
+        val stored = old.asSequence().mapNotNull { id -> source.getString("style.$id", null)?.let { id to it } }.toMap()
         val editor = source.edit()
         old.forEach { editor.remove("style.$it") }
         WidgetPolicy.remap(stored, old, new).forEach { (id, value) -> editor.putString("style.$id", value) }
