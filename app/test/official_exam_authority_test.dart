@@ -32,6 +32,28 @@ Row exam({
   'location': room,
 };
 
+class _AlarmStore implements ReminderTransport {
+  final Map<String, String> tokens = {};
+  final cancelled = <String>[];
+  int writes = 0;
+  @override
+  Future<Map<String, String>> scheduled() async => Map.of(tokens);
+  @override
+  Future<void> reconcile({
+    required List<String> cancel,
+    required List<ReminderEntry> upsert,
+  }) async {
+    cancelled.addAll(cancel);
+    for (final id in cancel) {
+      tokens.remove(id);
+    }
+    for (final entry in upsert) {
+      tokens[entry.id] = entry.registration;
+      writes++;
+    }
+  }
+}
+
 void main() {
   final term = jwxt.parseSemesterDetail(fx.semester()).value!;
   final now = DateTime(2026, 11, 27, 7);
@@ -85,6 +107,31 @@ void main() {
     rules: ReminderRules(enabled: true),
     now: now,
   );
+  test(
+    'reschedule replaces one alarm, withdrawal cancels it, republication registers only once',
+    () async {
+      final store = _AlarmStore();
+      final scheduler = ReminderScheduler(store);
+      Future<void> refresh(List<Row> rows) async {
+        await apply(rows);
+        await scheduler.apply(await reminders(), now: now);
+      }
+
+      await refresh([exam()]);
+      final first = store.tokens.values.single;
+      await refresh([exam(date: '2026-12-03')]);
+      expect(store.tokens.values.single, isNot(first));
+      final moved = store.tokens.keys.single;
+      await refresh([]);
+      expect(store.cancelled, contains(moved));
+      expect(store.tokens, isEmpty);
+      await refresh([exam(date: '2026-12-04')]);
+      await refresh([exam(date: '2026-12-04')]);
+      expect(store.tokens, hasLength(1));
+      expect(store.writes, 3);
+    },
+  );
+
   test('an earlier cached page cannot undo a fresher import', () async {
     await apply([exam()]);
     final stamp = DateTime.now().millisecondsSinceEpoch;
