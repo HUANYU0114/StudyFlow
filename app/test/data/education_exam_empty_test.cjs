@@ -39,6 +39,9 @@ test('official exam table shapes distinguish no exams from a broken or loading t
   assert.equal(readExam({ cells: ['暂无考试安排信息'] }).status, 'empty');
   const unfinished = readExam({ headers: [], cells: ['暂无"未结束"的考试安排'] });
   assert.equal(unfinished.status, 'empty');
+  assert.equal(unfinished.examComplete, true);
+  assert.equal(readExam().examComplete, false);
+  assert.notEqual(readExam({ loading: true }).examComplete, true);
   assert.equal(unfinished.emptyScope, 'unfinished');
   assert.equal(readExam({ cells: ['broken', ''] }).status, 'parse_error');
   assert.notEqual(readExam({ headers: ['新版未知字段'] }).status, 'empty');

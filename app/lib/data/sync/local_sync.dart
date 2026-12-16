@@ -341,6 +341,14 @@ class LocalSync {
           .itemRow(key, next, now.millisecondsSinceEpoch, previous)
           .id;
       final item = current[id];
+      if (next.deleted &&
+          previous != null &&
+          previous.deletedAtUtcMs == null &&
+          next.fields['sourceRecordId'].toString().startsWith(
+            withdrawnExamPrefix,
+          )) {
+        notices.add(withdrawalNotice(localItemFromRow(previous), now));
+      }
       if (item != null) {
         final notice = receivedItemNotice(
           previous == null ? null : localItemFromRow(previous),
@@ -383,6 +391,14 @@ class LocalSync {
         final previous = items[rows.itemIds[key]];
         final row = rows.itemRow(key, record, now, previous);
         localItemFromRow(row).validate();
+        if (previous != null &&
+            previous.sourceRecordId?.startsWith(officialExamPrefix) == true &&
+            (record.deleted ||
+                previous.startsAtUtcMs != row.startsAtUtcMs ||
+                previous.endsAtUtcMs != row.endsAtUtcMs ||
+                previous.location != row.location)) {
+          await NoticeRepository(database).detachExam(row.id);
+        }
         if (previous == null && items.containsKey(row.id)) {
           throw const FormatException('Sync item ID collides with local data.');
         }

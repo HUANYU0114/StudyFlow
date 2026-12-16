@@ -429,7 +429,7 @@ class EducationUpdateRuntime {
           status.add('成绩校验失败 · 保留上次成绩。');
         }
         status.add(
-          '对比 · 收到课程 ${plan.receivedCourses} 条，匹配后无变化 ${plan.unchangedCourseSources.length} 条，待写入 ${plan.courses.length} 条。考试待写入 ${plan.exams.length} 条，成绩待更新 ${gradePlan?.changes.length ?? 0} 组。',
+          '对比 · 收到课程 ${plan.receivedCourses} 条，匹配后无变化 ${plan.unchangedCourseSources.length} 条，待写入 ${plan.courses.length} 条。考试待写入 ${plan.exams.length} 条，待撤回 ${plan.withdrawals.length} 条，成绩待更新 ${gradePlan?.changes.length ?? 0} 组。',
         );
         checkCommit();
         final scheduleResult = results[EducationDataset.schedule];

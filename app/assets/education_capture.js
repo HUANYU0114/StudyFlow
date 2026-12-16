@@ -531,6 +531,13 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
         const records = [];
         let invalid = 0;
         const examRows = rows(table);
+        // Only the entire, visible, server-rendered examination table can
+        // establish absence. A filtered or paginated view is additive only.
+        const fullTable = doc.readyState === "complete" &&
+            !table.closest('[aria-busy=true]') && !paginated(doc) &&
+            doc.querySelectorAll("#exams").length === 1 && table.tBodies.length > 0 &&
+            [...table.tBodies].every(body => [...body.rows].every(r => examRows.includes(r))) &&
+            ![...doc.querySelectorAll('input[type=search],input[name*=filter]')].some(el => el.value?.trim());
         const recognizedColumns = fields.courseName >= 0 &&
             (fields.time >= 0 || fields.examDate >= 0 || fields.startTime >= 0);
         const unfinishedEmpty = value => /^暂无["“「『]?未结束["”」』]?的考试安排[。！!]?$/i.test(value);
@@ -548,6 +555,8 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
         if (readyEmptyTable)
             return { status: "empty", count: 0, records,
                 ...(officialUnfinishedEmpty ? { emptyScope: "unfinished" } : {}),
+                examComplete: fullTable && examRows.length === 1 &&
+                    (officialUnfinishedEmpty || /^(?:当前学期)?(?:暂无|无|没有)考试安排(?:数据|信息|记录)?[。！!]?$/.test(read(examRows[0]))),
                 ...(trace ? { examTrace: trace } : {}) };
         for (const row of examRows) {
             if (row.cells.length === 1 && emptyIn(row)) continue;
@@ -606,6 +615,7 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
             if (!courseName || times.length > 2) { invalid++; continue; }
             records.push({
                 semester: value("semester") || semester(doc), courseCode: value("courseCode"), courseName,
+                examId: row.getAttribute?.("data-exam-arrange-id") || row.getAttribute?.("data-exam-id") || null,
                 examDate: value("examDate")?.match(date)?.[0] || timeText.match(date)?.[0] || null,
                 startTime: value("startTime")?.match(hhmm)?.[0] || times[0] || null,
                 endTime: value("endTime")?.match(hhmm)?.[0] || times[1] || null,
@@ -616,7 +626,11 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
                 notes: value("notes")
             });
         }
-        return { ...outcome(records, doc, table, invalid), ...(trace ? { examTrace: trace } : {}) };
+        return { ...outcome(records, doc, table, invalid),
+            examComplete: fullTable && !invalid && records.length > 0 &&
+                records.length === examRows.length && examRows.every(row =>
+                    row.classList?.contains("unfinished") || row.classList?.contains("finished")),
+            ...(trace ? { examTrace: trace } : {}) };
     }
     const parse = { schedule, exams, grades }[kind];
     let missingExamTrace;

@@ -119,3 +119,21 @@ test('the official home opens its timetable tab once through the existing link',
   assert.equal(read().status, 'awaiting_route');
   assert.equal(clicks, 1);
 });
+
+test('withdrawal evidence requires two stable samples at the official exam route', () => {
+  const ctx = synthetic();
+  ctx.location.pathname = '/student/for-std/exam-arrange/info/123';
+  ctx.document.querySelector = s => s === 'table#exams' ? { closest: () => null } : null;
+  ctx.collect = () => ({status:'empty', emptyScope:'unfinished', examComplete:true, records:[]});
+  const read = () => vm.runInNewContext('(' + page + ')(collect,"exams","212")',ctx);
+  assert.equal(read().status, 'awaiting_data');
+  const result = read();
+  assert.equal(result.status,'empty');
+  assert.equal(result.examComplete,true);
+  assert.equal(result.examTermId,'212');
+  assert.equal(result.diagnosis.route,'/student/for-std/exam-arrange/:detail');
+  ctx.collect = () => ({status:'ok', examComplete:true, records:[{courseName:'sample'}]});
+  assert.equal(read().status, 'awaiting_data');
+  ctx.collect = () => ({status:'partial', examComplete:true, records:[{courseName:'sample'}]});
+  assert.equal(read().examComplete,false);
+});

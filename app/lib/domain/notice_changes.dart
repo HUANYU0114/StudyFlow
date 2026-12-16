@@ -86,6 +86,18 @@ BusinessNotice? _gradeNotice(
   );
 }
 
+BusinessNotice withdrawalNotice(LocalItem item, DateTime now) {
+  final title = '考试安排已撤回 · ${item.title}';
+  return BusinessNotice.event(
+    kind: NoticeKind.exam,
+    type: 'withdrawn',
+    identity: item.id,
+    change: [item.civilDate, item.startsAtUtcMs, item.sourceRecordId],
+    title: title.length <= 160 ? title : '考试安排已撤回',
+    now: now,
+  );
+}
+
 BusinessNotice? officialExamNotice(
   LocalItem? before,
   LocalItem after,
@@ -96,19 +108,24 @@ BusinessNotice? officialExamNotice(
   if (after.sourceRecordId == null ||
       day == null ||
       day.compareTo(civilKey(now)) < 0 ||
-      before?.deletedAtUtcMs != null ||
       before == null && !hadBaseline) {
     return null;
   }
   final time = after.startsAtUtcMs;
   final location = after.location;
-  final moved = before != null && time != null && before.startsAtUtcMs != time;
+  final restored = before?.deletedAtUtcMs != null;
+  final moved =
+      before != null &&
+      time != null &&
+      (before.startsAtUtcMs != time || before.endsAtUtcMs != after.endsAtUtcMs);
   final venue =
       before != null &&
       location?.trim().isNotEmpty == true &&
       before.location != location;
-  if (before != null && !moved && !venue) return null;
-  final label = before == null
+  if (before != null && !moved && !venue && !restored) return null;
+  final label = restored
+      ? '考试安排已重新发布'
+      : before == null
       ? '新增考试安排'
       : moved
       ? '考试时间更新'
@@ -120,7 +137,8 @@ BusinessNotice? officialExamNotice(
     identity: after.sourceRecordId!,
     change: [
       day,
-      if (moved || before == null) time,
+      if (moved || before == null || restored) time,
+      if (moved) after.endsAtUtcMs,
       if (venue || before == null) location,
     ],
     title: title.length <= 160 ? title : label,
@@ -136,7 +154,9 @@ BusinessNotice? receivedItemNotice(
   String syncKey,
   DateTime now,
 ) {
-  if (before?.deletedAtUtcMs != null ||
+  if ((before?.deletedAtUtcMs != null &&
+          !(after.kind == ItemKind.exam &&
+              after.source == ItemSource.official)) ||
       after.repeat == null &&
           after.civilDate != null &&
           after.civilDate!.compareTo(civilKey(now)) < 0) {

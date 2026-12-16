@@ -6,6 +6,12 @@ import '../domain/local_item.dart';
 import 'local_database.dart';
 
 const officialExamPrefix = 'jwxt:exam:';
+// A tombstone must travel with its reason. Personal deletions keep the
+// original source key and must never be restored by a later official read.
+const withdrawnExamPrefix = 'jwxt:exam:withdrawn:';
+String originalExamKey(String key) =>
+    key.replaceFirst(RegExp('^$withdrawnExamPrefix'), officialExamPrefix);
+
 const stableExamIdPrefix = 'sf-jwxt-v2-';
 
 typedef _ExamAlias = ({

@@ -28,6 +28,18 @@ class NoticeRepository {
   Future<List<BusinessNotice>> list(DateTime now) async =>
       (await _query(now).get()).map(_notice).toList();
 
+  // A past notification must not navigate to a different sitting or
+  // advertise an obsolete time after the source exam changed.
+  Future<void> detachExam(String id) async {
+    if (database.schemaVersion < 9) return;
+    await (database.update(database.businessNotices)..where(
+          (row) => row.item.equals(id) & row.kind.equals(NoticeKind.exam.name),
+        ))
+        .write(
+          const BusinessNoticesCompanion(item: Value(null), read: Value(true)),
+        );
+  }
+
   Future<void> merge(
     Iterable<BusinessNotice> input,
     DateTime now, {

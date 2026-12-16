@@ -204,6 +204,12 @@ ParsedExam? _parseRow(Element row, int index, ParseReport report) {
     endMinute: time.endMinute,
     rawTimeText: rawTime,
     name: name,
+    officialKey:
+        RegExp(
+          r'^[a-f0-9]{16}$',
+        ).hasMatch(row.attributes['data-sf-exam-key'] ?? '')
+        ? row.attributes['data-sf-exam-key']
+        : null,
     courseCode: nullIfBlank(row.attributes['data-exam-course-code']),
     type: nullIfBlank(type),
     locationParts: locationParts,

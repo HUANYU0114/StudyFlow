@@ -290,11 +290,25 @@ function studyFlowEducationPage(collector, kind, termId, androidGrades = false, 
     if (!changed || current?.closest('[aria-busy=true]')) return result("awaiting_data", active, examDetail);
     if (!["ok", "empty", "partial"].includes(data.status))
         return result(data.status === "unrecognized_page" ? "awaiting_data" : data.status, active, examDetail);
-    if (kind === "exams")
+    if (kind === "exams") {
+        const selected = semesterSelect?.value === termId && !!termId;
+        const scoped = selected || (!semesterSelects.length &&
+            (data.emptyScope === "unfinished" || data.status === "ok"));
+        const full = data.examComplete === true && scoped && !!current &&
+            doc.readyState === "complete" && ["ok", "empty"].includes(data.status);
+        if (full) {
+            const signature = JSON.stringify([termId, data.status, data.emptyScope, data.records]);
+            if (run.examSignature !== signature) {
+                run.examSignature = signature;
+                return result("awaiting_data", active, examDetail);
+            }
+        }
         return result(data.status, active, {
             ...examDetail, records: data.records, emptyScope: data.emptyScope,
-            termScoped: data.emptyScope !== "unfinished" && semesterSelect?.value === termId
+            examCapturedAt: Date.now(), examComplete: full, examTermId: termId, examCount: data.records?.length,
+            termScoped: data.emptyScope !== "unfinished" && selected
         });
+    }
     const scoped = selectedScope ||
         (kind === "grades" && active.location.pathname.replace(/\/$/, "") === paths.grades + "/semester-index/" + termId);
     if (!scoped) return result("term_unavailable", active);

@@ -18,6 +18,7 @@ class ParsedExam {
     required this.rawTimeText,
     this.name,
     this.courseCode,
+    this.officialKey,
     this.type,
     this.seatNumber,
     this.locationParts = const <String>[],
@@ -30,6 +31,7 @@ class ParsedExam {
 
   final String? name;
   final String? courseCode;
+  final String? officialKey;
 
   /// 考试类型（`期末` / `补考` …），来自 `.tag-span`。
   final String? type;
@@ -73,10 +75,12 @@ class ParsedExam {
     return '$base（$type）';
   }
 
-  /// 稳定标识：同一场考试跨次采集不变。
+  /// 优先使用学期内的考试编号。无编号时只能识别同一场次的快照。
   ///
   /// 用「课程 + 日期 + 开始时刻 + 类型」而不是「行号」——行号会随页面排序变化。
   String get sourceId =>
+      officialKey == null ? occurrenceId : 'jwxt:exam:id:$officialKey';
+  String get occurrenceId =>
       'jwxt:exam:${shortHash(<String>[identityNorm(name ?? ''), civilKey(date), '$startMinute', identityNorm(type ?? '')].join('|'))}';
 
   Map<String, Object?> toJson() => <String, Object?>{

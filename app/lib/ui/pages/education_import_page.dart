@@ -632,6 +632,19 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
                           ),
                     ],
                   ),
+                  if (plan.withdrawals.isNotEmpty) ...[
+                    Text(
+                      '将撤回 ${plan.withdrawals.length} 场考试并取消提醒',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    for (final item in plan.withdrawals)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.event_busy_outlined),
+                        title: Text(item.title),
+                        subtitle: Text('原定  ${examArrangement(item)}'),
+                      ),
+                  ],
                   _ImportSection(
                     label: '考试',
                     icon: Icons.school_outlined,
@@ -640,7 +653,8 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
                     updated: examUpdates,
                     unchanged: examMatches['unchanged'] ?? 0,
                     held: examHeld,
-                    initiallyExpanded: plan.exams.length == 1,
+                    initiallyExpanded:
+                        examUpdates > 0 || plan.exams.length == 1,
                     details: [
                       for (final exam in plan.exams)
                         ListTile(
@@ -653,17 +667,13 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
                           title: Text(exam.incoming.title),
                           subtitle: Text(
                             [
-                              exam.incoming.civilDate!,
-                              if (courseDisplayLocation(exam.previous?.location)
-                                  case final oldVenue?
-                                  when oldVenue !=
-                                      courseDisplayLocation(
-                                        exam.incoming.location,
-                                      ))
-                                '原地点：$oldVenue',
-                              if (courseDisplayLocation(exam.incoming.location)
-                                  case final venue?)
-                                '考场：$venue',
+                              if (exam.previous case final previous?)
+                                '${previous.deletedAtUtcMs == null ? '原安排' : '撤回前'}  ${examArrangement(previous)}',
+                              '${exam.previous?.deletedAtUtcMs != null
+                                  ? '重新发布'
+                                  : exam.previous == null
+                                  ? '新增'
+                                  : '更新后'}  ${examArrangement(exam.incoming)}',
                             ].join('\n'),
                           ),
                         ),
@@ -775,14 +785,17 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
       });
     }
     if (mounted &&
-        _results.values.any((result) => result.hasRecords) &&
+        (plan.withdrawals.isNotEmpty ||
+            _results.values.any((result) => result.hasRecords)) &&
         !_results.values.any((result) => result.stopsCollection)) {
       await _updates.imported(DateTime.now());
     }
     sync.trigger(SyncTrigger.educationImport);
     if (mounted) {
       setState(() {
-        _status = '导入完成。请在首页、日历或课表查看。';
+        _status = plan.withdrawals.isEmpty
+            ? '导入完成。请在首页、日历或课表查看。'
+            : '已撤回 ${plan.withdrawals.length} 场考试，对应提醒已移出计划。';
         _unplacedLessons = unplaced;
       });
     }

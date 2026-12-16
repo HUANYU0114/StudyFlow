@@ -295,6 +295,34 @@ class DriftLocalItemRepository implements LocalItemRepository {
     return rows.map((row) => row.read<String>('item_id')).toSet();
   }
 
+  Future<void> withdrawImportedExam(LocalItem item, DateTime now) async {
+    final stamp = now.millisecondsSinceEpoch > item.updatedAtUtcMs
+        ? now.millisecondsSinceEpoch
+        : item.updatedAtUtcMs + 1;
+    final key = item.sourceRecordId!;
+    final count =
+        await (database.update(database.localItems)..where(
+              (r) =>
+                  r.id.equals(item.id) &
+                  r.kind.equalsValue(ItemKind.exam) &
+                  r.source.equalsValue(ItemSource.official) &
+                  r.sourceRecordId.equals(key) &
+                  r.revision.equals(item.revision) &
+                  r.deletedAtUtcMs.isNull(),
+            ))
+            .write(
+              LocalItemsCompanion(
+                sourceRecordId: Value(
+                  key.replaceFirst(officialExamPrefix, withdrawnExamPrefix),
+                ),
+                revision: Value(item.revision + 1),
+                updatedAtUtcMs: Value(stamp),
+                deletedAtUtcMs: Value(stamp),
+              ),
+            );
+    if (count != 1) throw const FormatException('考试已变化，请重新预览。');
+  }
+
   Future<void> updateImportedExam(
     LocalItem previous,
     LocalItem incoming, {
@@ -324,11 +352,17 @@ class DriftLocalItemRepository implements LocalItemRepository {
                   item.source.equalsValue(ItemSource.official) &
                   item.sourceRecordId.equals(previous.sourceRecordId!) &
                   item.revision.equals(previous.revision) &
-                  item.deletedAtUtcMs.isNull(),
+                  (previous.deletedAtUtcMs != null &&
+                          previous.sourceRecordId!.startsWith(
+                            withdrawnExamPrefix,
+                          )
+                      ? item.deletedAtUtcMs.equals(previous.deletedAtUtcMs!)
+                      : item.deletedAtUtcMs.isNull()),
             ))
             .write(
               LocalItemsCompanion(
                 sourceRecordId: Value(incoming.sourceRecordId),
+                deletedAtUtcMs: const Value(null),
                 title: Value(incoming.title),
                 precision: Value(incoming.precision),
                 civilDate: Value(incoming.civilDate),

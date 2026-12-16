@@ -8,6 +8,7 @@ import '../domain/jwxt/jwxt_parser.dart' as jwxt;
 import '../domain/local_item.dart';
 import 'academic_repository.dart';
 import 'course_identity_repair.dart';
+import 'collected_education.dart';
 import 'exam_identity_repair.dart';
 import 'notice_repository.dart';
 import '../domain/notice_changes.dart';
@@ -15,6 +16,20 @@ import '../domain/course_notices.dart';
 import '../domain/business_notice.dart';
 import 'local_database.dart';
 import 'local_repositories.dart';
+
+String examArrangement(LocalItem item) {
+  String clock(int stamp) => DateTime.fromMillisecondsSinceEpoch(
+    stamp,
+    isUtc: true,
+  ).add(const Duration(hours: 8)).toIso8601String().substring(11, 16);
+  return [
+    item.civilDate ?? '日期待定',
+    if (item.startsAtUtcMs case final start?)
+      clock(start) +
+          (item.endsAtUtcMs == null ? '' : '–${clock(item.endsAtUtcMs!)}'),
+    if (item.location?.trim().isNotEmpty == true) item.location!,
+  ].join(' · ');
+}
 
 typedef ExamImport = ({
   LocalItem incoming,
@@ -41,6 +56,8 @@ class OfficialImportPreview {
     required this.term,
     required this.courses,
     required this.exams,
+    required this.withdrawals,
+    VerifiedExamList? evidence,
     required this.warnings,
     required this.updatedCourses,
     required this.examMatchCounts,
@@ -50,11 +67,14 @@ class OfficialImportPreview {
     required this.scheduleCoverage,
     required String state,
     required this.examTermId,
-  }) : _state = state;
+  }) : _state = state,
+       _evidence = evidence;
 
   final jwxt.TermRef? term;
   final List<OfficialCourse> courses;
   final List<ExamImport> exams;
+  final List<LocalItem> withdrawals;
+  final VerifiedExamList? _evidence;
   final String? examTermId;
   final List<String> warnings;
   final int updatedCourses;
@@ -65,7 +85,8 @@ class OfficialImportPreview {
   final OfficialScheduleCoverage scheduleCoverage;
   final String _state;
 
-  bool get canImport => courses.isNotEmpty || exams.isNotEmpty;
+  bool get canImport =>
+      courses.isNotEmpty || exams.isNotEmpty || withdrawals.isNotEmpty;
 }
 
 class OfficialImportService {
@@ -284,9 +305,12 @@ class OfficialImportService {
     }
 
     final examWrites = <ExamImport>[];
+    final withdrawals = <LocalItem>[];
     final examMatchCounts = <String, int>{};
     var receivedExams = 0;
-    if (exams != null) {
+    if (exams is VerifiedExamList && !exams.fresh) {
+      warnings.add('考试查询结果已过期，请重新读取考试安排。');
+    } else if (exams != null) {
       final parsed = jwxt.parseExamArrangement(exams);
       if (!parsed.ok) {
         warnings.add('考试：${_status(parsed.status, exams.httpStatus)}');
@@ -294,6 +318,21 @@ class OfficialImportService {
         receivedExams = parsed.value!.length;
         final rejected = parsed.report.counters['exam.rows.rejected'] ?? 0;
         if (rejected > 0) warnings.add('有 $rejected 行考试时间无效，已跳过。');
+        final live =
+            exams is VerifiedExamList &&
+            exams.term.termId == examTermId &&
+            exams.count == receivedExams &&
+            rejected == 0 &&
+            parsed.value!.every(
+              (e) =>
+                  e.name != null &&
+                  !e.date.isBefore(exams.term.startDate) &&
+                  !e.date.isAfter(exams.term.endDate),
+            ) &&
+            parsed.value!.map((e) => e.sourceId).toSet().length ==
+                receivedExams;
+        final bounds = live ? exams.term : null;
+        final matched = <String>{};
         final manualLinks = await _items.manualExamCourseLinks();
         examWrites.addAll(
           _examWrites(
@@ -307,14 +346,46 @@ class OfficialImportService {
             manualVenues: await _items.manualExamVenues(),
             importedCourses: courses,
             matchCounts: examMatchCounts,
+            bounds: bounds,
+            matched: matched,
+            legacy: exams.source != 'official-visible',
           ),
         );
+        const uncertain = {
+          'unknownName',
+          'ambiguousActiveSameSource',
+          'ambiguousReschedule',
+          'keptEditedIdentity',
+          'conflictingIncomingRows',
+          'conflictingCode',
+        };
+        if (bounds != null && !examMatchCounts.keys.any(uncertain.contains)) {
+          withdrawals.addAll(
+            oldExams.where(
+              (item) =>
+                  item.deletedAtUtcMs == null &&
+                  !matched.contains(item.id) &&
+                  _pendingInTerm(item, bounds, now),
+            ),
+          );
+          if (withdrawals.isNotEmpty) {
+            warnings.add(
+              '教务未再列出 ${withdrawals.length} 场考试。确认后将撤回这些安排并取消对应提醒，个人备注会保留。',
+            );
+          }
+        }
       }
     }
     return OfficialImportPreview._(
       term: term,
       courses: List.unmodifiable(courses),
       exams: List.unmodifiable(examWrites),
+      withdrawals: List.unmodifiable(withdrawals),
+      evidence:
+          exams is VerifiedExamList &&
+              (examWrites.isNotEmpty || withdrawals.isNotEmpty)
+          ? exams
+          : null,
       examTermId: examTermId ?? term?.termId,
       warnings: List.unmodifiable(warnings.toSet()),
       updatedCourses: updatedCourses,
@@ -335,7 +406,8 @@ class OfficialImportService {
     if (!plan.canImport) return const [];
     final snapshot = await _academic.read();
     final exams = await _items.listImportedExams();
-    if (_state(snapshot, exams) != plan._state) {
+    if (plan._evidence?.fresh == false ||
+        _state(snapshot, exams) != plan._state) {
       throw const FormatException('导入预览已过期，请重新检查。');
     }
     AcademicRecord<AcademicTerm>? importedTerm;
@@ -371,6 +443,14 @@ class OfficialImportService {
       if (activateCurrentTerm && record.data.dates.contains(civilDay(now))) {
         await _academic.setBrowsing(record.id, today: now);
       }
+    }
+    for (final item in plan.withdrawals) {
+      if (item.startsAtUtcMs! <= now.millisecondsSinceEpoch) {
+        throw const FormatException('考试已开始，请重新获取考试安排。');
+      }
+      await _items.withdrawImportedExam(item, now);
+      await NoticeRepository(database).detachExam(item.id);
+      notices.add(withdrawalNotice(item, now));
     }
     final priorExamBaseline = exams.any((item) => item.deletedAtUtcMs == null);
     final courseSnapshot = importedTerm == null || plan.exams.isEmpty
@@ -412,13 +492,20 @@ class OfficialImportService {
             courseId: sameCourse,
           ),
         );
-      } else if (previous.courseId != sameCourse ||
+      } else if (previous.deletedAtUtcMs != null ||
+          previous.sourceRecordId != item.sourceRecordId ||
+          previous.courseId != sameCourse ||
           previous.title != item.title ||
           previous.civilDate != item.civilDate ||
           previous.startsAtUtcMs != item.startsAtUtcMs ||
           previous.endsAtUtcMs != item.endsAtUtcMs ||
           previous.location != item.location ||
           previous.completeness != item.completeness) {
+        if (previous.startsAtUtcMs != item.startsAtUtcMs ||
+            previous.endsAtUtcMs != item.endsAtUtcMs ||
+            previous.location != item.location) {
+          await NoticeRepository(database).detachExam(item.id);
+        }
         await _items.updateImportedExam(previous, item, courseId: sameCourse);
       }
     }
@@ -800,6 +887,17 @@ class OfficialImportService {
         slot.weeks.weeks.every(pattern.weeks!.contains);
   }
 
+  bool _pendingInTerm(LocalItem item, jwxt.TermRef bounds, DateTime now) {
+    final day = item.civilDate;
+    return item.source == ItemSource.official &&
+        item.kind == ItemKind.exam &&
+        item.repeat == null &&
+        day != null &&
+        day.compareTo(civilKey(bounds.startDate)) >= 0 &&
+        day.compareTo(civilKey(bounds.endDate)) <= 0 &&
+        (item.startsAtUtcMs ?? 0) > now.millisecondsSinceEpoch;
+  }
+
   Iterable<ExamImport> _examWrites(
     List<jwxt.ParsedExam> candidates,
     List<LocalItem> old,
@@ -811,6 +909,9 @@ class OfficialImportService {
     required Set<String> manualVenues,
     required List<OfficialCourse> importedCourses,
     required Map<String, int> matchCounts,
+    required jwxt.TermRef? bounds,
+    required bool legacy,
+    required Set<String> matched,
   }) sync* {
     void count(String key) =>
         matchCounts.update(key, (value) => value + 1, ifAbsent: () => 1);
@@ -825,11 +926,44 @@ class OfficialImportService {
       groups.putIfAbsent(exam.sourceId, () => []).add(exam);
     }
     final reserved = old
-        .where((item) => groups.containsKey(item.sourceRecordId))
+        .where(
+          (item) => groups.containsKey(originalExamKey(item.sourceRecordId!)),
+        )
         .map((item) => item.id)
         .toSet();
     for (final group in groups.values) {
       final exam = group.first;
+      final day = civilKey(exam.date);
+      final start = _schoolTime(exam.date, exam.startMinute);
+      final end = _schoolTime(exam.date, exam.endMinute);
+      final related = old
+          .where(
+            (item) =>
+                item.title == exam.title &&
+                item.deletedAtUtcMs == null &&
+                (item.startsAtUtcMs ?? 0) > now.millisecondsSinceEpoch,
+          )
+          .toList();
+      String compare(Iterable<LocalItem> local) {
+        final before = local.map(examArrangement).join('、');
+        final time = DateTime.utc(
+          2000,
+          1,
+          1,
+          0,
+          exam.startMinute,
+        ).toIso8601String().substring(11, 16);
+        return '${exam.title} · 暂未合并\n${before.isEmpty ? '' : '原安排  $before\n'}教务  $day $time ${exam.location ?? ''}';
+      }
+
+      if (groups.values
+              .where((g) => g.first.occurrenceId == exam.occurrenceId)
+              .length >
+          1) {
+        count('conflictingIncomingRows');
+        warnings.add('${compare(related)}\n同一时段有多个考试编号，请核对官网。');
+        continue;
+      }
       final rooms = group
           .map((row) => jwxt.nullIfBlank(row.location))
           .nonNulls
@@ -847,27 +981,60 @@ class OfficialImportService {
         continue;
       }
       final sameSource = old
-          .where((item) => item.sourceRecordId == exam.sourceId)
+          .where(
+            (item) =>
+                originalExamKey(item.sourceRecordId!) == exam.sourceId ||
+                bounds != null &&
+                    exam.officialKey == null &&
+                    originalExamKey(
+                      item.sourceRecordId!,
+                    ).startsWith('jwxt:exam:id:') &&
+                    item.title == exam.title &&
+                    item.startsAtUtcMs == start &&
+                    item.civilDate == day ||
+                exam.officialKey != null &&
+                    originalExamKey(item.sourceRecordId!) ==
+                        exam.occurrenceId &&
+                    candidates
+                            .where((e) => e.occurrenceId == exam.occurrenceId)
+                            .length ==
+                        1,
+          )
           .toList();
       final direct = sameSource
           .where((item) => item.deletedAtUtcMs == null)
           .toList();
       if (direct.isNotEmpty) count('activeSameSource');
       if (sameSource.length > direct.length) count('deletedSameSource');
+      if (direct.isEmpty &&
+          bounds != null &&
+          sameSource.length == 1 &&
+          sameSource.single.sourceRecordId!.startsWith(withdrawnExamPrefix)) {
+        direct.add(sameSource.single);
+      }
       if (direct.isEmpty && sameSource.isNotEmpty) {
         count('keptDeleted');
         continue;
       }
-      final day = civilKey(exam.date);
-      final start = _schoolTime(exam.date, exam.startMinute);
-      final end = _schoolTime(exam.date, exam.endMinute);
+      if (direct.isEmpty && !legacy && bounds == null && related.isNotEmpty) {
+        count('ambiguousReschedule');
+        warnings.add('${compare(related)}\n本次列表不完整，请重新读取后核对。');
+        continue;
+      }
       final similar = old
           .where(
             (item) =>
                 !reserved.contains(item.id) &&
                 item.title == exam.title &&
                 item.civilDate != null &&
-                item.civilDate != day &&
+                !originalExamKey(
+                  item.sourceRecordId!,
+                ).startsWith('jwxt:exam:id:') &&
+                (bounds == null
+                    ? legacy && item.civilDate != day
+                    : _pendingInTerm(item, bounds, now) &&
+                          exam.type != null &&
+                          start > now.millisecondsSinceEpoch) &&
                 item.startsAtUtcMs != null &&
                 item.endsAtUtcMs != null &&
                 item.endsAtUtcMs! - item.startsAtUtcMs! == end - start &&
@@ -886,23 +1053,28 @@ class OfficialImportService {
           .length;
       if (direct.length > 1) {
         count('ambiguousActiveSameSource');
-        warnings.add('有考试匹配到多条有效旧记录，已保留原记录。');
+        warnings.add('${compare(direct)}\n匹配到多条旧记录，已保留原安排。');
         continue;
       }
       if (direct.isEmpty &&
           similar.isNotEmpty &&
           (similar.length != 1 || competing != 1)) {
         count('ambiguousReschedule');
-        warnings.add('有考试时间变更无法唯一匹配，已保留原记录。');
+        warnings.add('${compare(similar)}\n有多个可能的场次，已保留原安排。');
         continue;
       }
       final previous = direct.firstOrNull ?? similar.firstOrNull;
-      if (previous?.deletedAtUtcMs != null) {
+      if (previous?.deletedAtUtcMs != null &&
+          (bounds == null ||
+              !previous!.sourceRecordId!.startsWith(withdrawnExamPrefix))) {
         count('keptDeleted');
         continue;
       }
       if (direct.isNotEmpty &&
           previous != null &&
+          !(bounds != null &&
+              exam.officialKey != null &&
+              originalExamKey(previous.sourceRecordId!) == exam.sourceId) &&
           (previous.civilDate != day ||
               previous.startsAtUtcMs != start ||
               jwxt.identityNorm(previous.title) !=
@@ -911,7 +1083,10 @@ class OfficialImportService {
         warnings.add('有考试已调整时间或名称，已保留原记录。');
         continue;
       }
-      if (previous != null) reserved.add(previous.id);
+      if (previous != null) {
+        reserved.add(previous.id);
+        matched.add(previous.id);
+      }
       final priorVenue = previous?.location;
       final reported = rooms.firstOrNull;
       final manualVenue = manualVenues.contains(previous?.id);
@@ -930,6 +1105,7 @@ class OfficialImportService {
           previous?.courseId == null && !manualLinks.contains(previous?.id);
       final courseCode = group.map((row) => row.courseCode).nonNulls.toSet();
       if (courseCode.length > 1) {
+        count('conflictingCode');
         warnings.add('同一考试的课程编号存在冲突，待确认关联。');
       }
       final reliableCode = courseCode.singleOrNull;
@@ -957,13 +1133,28 @@ class OfficialImportService {
       if (linked == null && eligibleForLink && !expectedNewCourse) {
         warnings.add('有考试未找到唯一的同学期课程，可在考试详情确认关联。');
       }
+      final proposedId =
+          previous?.id ??
+          (exam.officialKey != null
+              ? '${stableExamIdPrefix}id-${exam.officialKey}'
+              : '$stableExamIdPrefix${jwxt.shortHash(jsonEncode([jwxt.identityNorm(exam.title), day, start]), 16)}');
+      if (previous == null && old.any((e) => e.id == proposedId)) {
+        count('ambiguousReschedule');
+        warnings.add('考试与已有记录的标识冲突，请核对时间后再导入。');
+        continue;
+      }
       final item = LocalItem(
-        id:
-            previous?.id ??
-            '$stableExamIdPrefix${jwxt.shortHash(jsonEncode([jwxt.identityNorm(exam.title), day, start]), 16)}',
+        id: proposedId,
         kind: ItemKind.exam,
         source: ItemSource.official,
-        sourceRecordId: exam.sourceId,
+        sourceRecordId:
+            exam.officialKey == null &&
+                previous != null &&
+                originalExamKey(
+                  previous.sourceRecordId!,
+                ).startsWith('jwxt:exam:id:')
+            ? originalExamKey(previous.sourceRecordId!)
+            : exam.sourceId,
         title: exam.title,
         completeness: manualVenue
             ? previous!.completeness
@@ -978,7 +1169,9 @@ class OfficialImportService {
         courseId: linked,
         updatedAtUtcMs: now.millisecondsSinceEpoch,
       );
-      if (previous?.title == item.title &&
+      if (previous?.deletedAtUtcMs == null &&
+          previous?.sourceRecordId == item.sourceRecordId &&
+          previous?.title == item.title &&
           previous?.civilDate == item.civilDate &&
           previous?.startsAtUtcMs == item.startsAtUtcMs &&
           previous?.endsAtUtcMs == item.endsAtUtcMs &&
