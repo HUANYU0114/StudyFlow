@@ -33,6 +33,13 @@ enum _ReminderView {
 class ReminderSettingsPage extends ConsumerStatefulWidget {
   const ReminderSettingsPage({super.key}) : _view = null;
   const ReminderSettingsPage._(this._view);
+  const ReminderSettingsPage.permissions({super.key})
+    : _view = _ReminderView.permission;
+  const ReminderSettingsPage.timing({super.key}) : _view = _ReminderView.timing;
+  const ReminderSettingsPage.business({super.key})
+    : _view = _ReminderView.business;
+  const ReminderSettingsPage.remote({super.key}) : _view = _ReminderView.sync;
+  const ReminderSettingsPage.test({super.key}) : _view = _ReminderView.test;
   final _ReminderView? _view;
 
   @override

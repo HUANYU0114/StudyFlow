@@ -22,6 +22,7 @@ enum _EducationView {
 class EducationSettingsPage extends ConsumerStatefulWidget {
   const EducationSettingsPage({super.key}) : _view = null;
   const EducationSettingsPage._(this._view);
+  const EducationSettingsPage.login({super.key}) : _view = _EducationView.login;
   const EducationSettingsPage.automatic({super.key})
     : _view = _EducationView.automatic;
   final _EducationView? _view;
