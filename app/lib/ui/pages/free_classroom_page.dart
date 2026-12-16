@@ -217,6 +217,9 @@ class _Page extends State<FreeClassroomPage> {
       });
     }
 
+    final compact =
+        snapshot != null &&
+        (state == RoomStatus.ready || state == RoomStatus.empty);
     final missing =
         snapshot != null &&
         campus.isNotEmpty &&
@@ -226,6 +229,12 @@ class _Page extends State<FreeClassroomPage> {
       appBar: AppBar(
         title: const Text('空闲教室'),
         actions: [
+          if (compact)
+            IconButton(
+              tooltip: '打开官方查询页',
+              onPressed: () => query(official: true),
+              icon: const Icon(Icons.open_in_new_rounded),
+            ),
           IconButton(
             tooltip: '手动刷新',
             onPressed: loading ? null : () => query(),
@@ -298,46 +307,60 @@ class _Page extends State<FreeClassroomPage> {
                         style: theme.textTheme.bodySmall,
                       ),
                     ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.secondaryContainer,
-                        borderRadius: BorderRadius.circular(12),
+                    if (compact) ...[
+                      Text(
+                        '独立的服务认证 · 首次查询可能需重新登录门户，再主动查询。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          '空闲教室与翱翔教务使用独立的服务认证。首次查询可能需要再次登录翱翔门户。若首次查询失败，请重新进入并完成登录后再次查询。',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSecondaryContainer,
+                      const SizedBox(height: 4),
+                      Text(
+                        '仅反映官方空闲记录，不保证现场无人或实际开放。',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ] else ...[
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Text(
+                            '空闲教室与翱翔教务使用独立的服务认证。首次查询可能需要再次登录翱翔门户。若首次查询失败，请重新进入并完成登录后再次查询。',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSecondaryContainer,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    FilledButton.icon(
-                      onPressed: loading
-                          ? () => cancel(RoomStatus.cancelled)
-                          : () => query(),
-                      icon: Icon(loading ? Icons.close : Icons.search),
-                      label: Text(
-                        loading
-                            ? '取消查询'
-                            : state == RoomStatus.restricted
-                            ? '重新查询'
-                            : snapshot == null
-                            ? '查询空闲教室'
-                            : '刷新两校区',
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: loading
+                            ? () => cancel(RoomStatus.cancelled)
+                            : () => query(),
+                        icon: Icon(loading ? Icons.close : Icons.search),
+                        label: Text(
+                          loading
+                              ? '取消查询'
+                              : state == RoomStatus.restricted
+                              ? '重新查询'
+                              : snapshot == null
+                              ? '查询空闲教室'
+                              : '刷新两校区',
+                        ),
                       ),
-                    ),
-                    TextButton(
-                      onPressed: loading ? null : () => query(official: true),
-                      child: const Text('返回翱翔门户 · 打开官方查询页'),
-                    ),
-                    Text(
-                      '一次查询两个校区，切换页签无需重查。结果仅反映官方空闲记录，不保证现场无人使用或实际开放。',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const Divider(height: 28),
+                      TextButton(
+                        onPressed: loading ? null : () => query(official: true),
+                        child: const Text('返回翱翔门户 · 打开官方查询页'),
+                      ),
+                      Text(
+                        '一次查询两个校区，切换页签无需重查。结果仅反映官方空闲记录，不保证现场无人使用或实际开放。',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                    const SizedBox(height: 14),
                     if (loading) const LinearProgressIndicator(),
 
                     if (snapshot == null ||
@@ -358,7 +381,7 @@ class _Page extends State<FreeClassroomPage> {
                       if (state != RoomStatus.ready &&
                           state != RoomStatus.empty)
                         const Text('以下为上次成功查询的结果'),
-                      if (counts[campus] != null)
+                      if (!compact && counts[campus] != null)
                         Text(
                           '官方总览 · $campus ${counts[campus]} 行',
                           style: theme.textTheme.bodySmall,
@@ -407,21 +430,40 @@ class _Page extends State<FreeClassroomPage> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      elevation: 0,
+      color: colors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(name, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 6),
-            Text(
-              spans
-                  .map(
-                    (p) => p.first == p.last
-                        ? '第${p.first}节'
-                        : '第${p.first}–${p.last}节',
-                  )
-                  .join('、'),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 16,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  name,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  spans
+                      .map(
+                        (p) => p.first == p.last
+                            ? '第${p.first}节'
+                            : '第${p.first}–${p.last}节',
+                      )
+                      .join('、'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.primary,
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 10),
             ExcludeSemantics(

@@ -123,18 +123,35 @@ class _FilterState extends State<ClassroomFilterPage> {
                           minimum = minimum.clamp(1, last - first + 1);
                         }),
                       ),
-                      heading('至少连续空闲'),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
+                      Row(
                         children: [
-                          for (int i = 1; i <= last - first + 1; i++)
-                            ChoiceChip(
-                              showCheckmark: false,
-                              label: Text('$i 节'),
-                              selected: minimum == i,
-                              onSelected: (_) => setState(() => minimum = i),
+                          Expanded(
+                            child: Text(
+                              '至少连续空闲',
+                              style: theme.textTheme.titleMedium,
                             ),
+                          ),
+                          IconButton.filledTonal(
+                            tooltip: '减少一节',
+                            onPressed: minimum == 1
+                                ? null
+                                : () => setState(() => minimum--),
+                            icon: const Icon(Icons.remove),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Text(
+                              '$minimum 节',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                          IconButton.filledTonal(
+                            tooltip: '增加一节',
+                            onPressed: minimum == last - first + 1
+                                ? null
+                                : () => setState(() => minimum++),
+                            icon: const Icon(Icons.add),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 16),
