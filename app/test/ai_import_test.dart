@@ -440,7 +440,10 @@ void main() {
 
       await tester.tap(find.text('Open AI'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, '明天开会');
+      await tester.enterText(
+        find.byType(TextField).first,
+        '明天 14:00 至 15:00 开会',
+      );
       await recognize();
       await tester.tap(find.byType(CheckboxListTile).first);
       await tester.pump();

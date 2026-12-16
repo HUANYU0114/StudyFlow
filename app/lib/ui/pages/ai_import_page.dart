@@ -31,6 +31,7 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
   final _images = <Uint8List>[];
   final _drafts = <AiSelection>[];
   final _selected = <int>{};
+  List<String> _rejected = const [];
   AiImportWorkspace? _workspace;
   AiCancellation? _recognition;
   bool _busy = false;
@@ -135,9 +136,12 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
       context: context,
       builder: (dialog) => AlertDialog(
         title: const Text('发送材料进行识别？'),
-        content: Text(
-          '材料会发给 ${settings.base.host} 的 ${settings.model}。'
-          '可同时发送最多 ${recalled.length} 条相关已有事项的名称、历史名称和日期时间，用于匹配。',
+        content: SingleChildScrollView(
+          child: Text(
+            '材料会发给 ${settings.base.host} 的 ${settings.model}，请先隐去无关人员的信息。'
+            '若服务明确不支持指定格式，会改用普通文本模式再发送一次。'
+            '${recalled.isEmpty ? "" : "选择匹配时，还会发送 ${recalled.length} 条相关事项的名称、历史名称和日期时间。"}',
+          ),
         ),
         actions: [
           TextButton(
@@ -192,15 +196,25 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
     if (containsAiKey(response, settings.key)) {
       throw const AiFailure('服务响应包含本机密钥，结果已丢弃。');
     }
-    final candidates = parseAiCandidates(
+    final batch = parseAiBatch(
       response,
       workspace.context,
+      sourceText: _images.isEmpty
+          ? '${_text.text}\n${_instruction.text}'
+          : null,
       offered: {
         for (final entry in offered.entries)
           entry.key: AiKind.values.byName(entry.value.kind.name),
       },
     );
-    if (candidates.isEmpty) throw const AiFailure('没有找到可预览的事项。可以补充条件或手动录入。');
+    final candidates = batch.candidates;
+    if (candidates.isEmpty) {
+      if (batch.rejected.isNotEmpty) {
+        throw AiFailure(batch.rejected.take(3).join('\n'));
+      }
+      throw const AiFailure('没有找到可录入的事项。名单里有多个组时，请补充你所在的组、项目和日期。');
+    }
+    _rejected = batch.rejected;
     _workspace = workspace;
     _drafts.clear();
     _selected.clear();
@@ -209,7 +223,12 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
         workspace.propose(
           candidate,
           offered,
-          intent: [_instruction.text, _text.text].join(' '),
+          // Do not apply a verb from one row to the rest of a batch.
+          intent: candidates.length + batch.rejected.length > 1
+              ? candidate.evidence ?? ''
+              : _instruction.text.trim().isNotEmpty
+              ? _instruction.text
+              : _text.text,
           term: _term,
         ),
       );
@@ -271,9 +290,24 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
     final workspace = _workspace;
     if (workspace == null) return;
     final existing = index == null ? null : _drafts[index];
-    final initial =
-        existing ??
-        AiSelection(AiCandidate(kind, AiAction.add, {}), term: _term);
+    final initial = existing == null
+        ? AiSelection(AiCandidate(kind, AiAction.add, {}), term: _term)
+        : existing.candidate.kind == kind
+        ? existing
+        : AiSelection(
+            AiCandidate(
+              kind,
+              AiAction.add,
+              {
+                for (final field in existing.candidate.fields.entries)
+                  if (aiKindFields[kind]!.contains(field.key))
+                    field.key: field.value,
+              },
+              evidence: existing.candidate.evidence,
+              reviewReason: '已切换为${kind.label}，仅保留适用字段。请重新核对日期和时刻。',
+            ),
+            term: existing.term,
+          );
     final value = await showDialog<AiSelection>(
       context: context,
       builder: (_) => _CandidateEditor(workspace: workspace, initial: initial),
@@ -342,6 +376,10 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('所选事项会写入日历或学业记录，并按已有设置同步。'),
+              for (final entry in selections)
+                Text(
+                  '${_actionLabel(entry.candidate)} · ${entry.candidate.kind.label}',
+                ),
               for (final warning in warnings)
                 Padding(
                   padding: const EdgeInsets.only(top: FlowMetrics.gap),
@@ -374,12 +412,25 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
         widget.clock(),
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('已写入 ${result.written} 条，跳过重复 ${result.duplicates} 条。'),
-        ),
-      );
-      Navigator.of(context).pop();
+      final summary = '已写入 ${result.written} 条，跳过重复 ${result.duplicates} 条。';
+      if (_selected.length < _drafts.length || _rejected.isNotEmpty) {
+        for (final index
+            in _selected.toList()..sort((a, b) => b.compareTo(a))) {
+          _drafts.removeAt(index);
+        }
+        _selected.clear();
+        try {
+          await _refresh();
+          _status = '$summary 其余内容已保留，可继续编辑。';
+        } catch (_) {
+          _status = '$summary 请先刷新本地预览，再继续编辑。';
+        }
+      } else {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(summary)));
+        Navigator.of(context).pop();
+      }
     } finally {
       if (mounted) setState(() => _writing = false);
     }
@@ -522,7 +573,10 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
       controller: _instruction,
       maxLength: 500,
       enabled: !_busy,
-      decoration: const InputDecoration(labelText: '补充筛选条件（选填）'),
+      decoration: const InputDecoration(
+        labelText: '补充筛选条件（选填）',
+        hintText: '例如，只录入第 3 组的工训日程',
+      ),
     ),
     if (_workspace case final workspace?)
       DropdownButtonFormField<String>(
@@ -644,7 +698,15 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
   List<Widget> _preview() {
     final workspace = _workspace!;
     return [
-      Text('绝对日期按设备时区 $_zone 显示。请勾选要写入的事项。'),
+      Text('按设备时区 $_zone 显示。请勾选要导入的事项，待核对的内容可以稍后补充。'),
+      if (_rejected.isNotEmpty)
+        ExpansionTile(
+          title: Text('${_rejected.length} 条未识别，可手动添加'),
+          children: [
+            for (final message in _rejected) ListTile(title: Text(message)),
+            _manual(),
+          ],
+        ),
       for (final kind in AiKind.values)
         if (_drafts.any((entry) => entry.candidate.kind == kind)) ...[
           Padding(
@@ -685,10 +747,13 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
 
   Widget _card(int i, AiSelection entry, AiImportWorkspace workspace) {
     final candidate = entry.candidate;
-    final warnings = workspace.warnings(entry, [
-      for (final index in _selected)
-        if (index != i) _drafts[index],
-    ]);
+    final problem = workspace.problem(entry);
+    final warnings = problem != null
+        ? [problem]
+        : workspace.warnings(entry, [
+            for (final index in _selected)
+              if (index != i) _drafts[index],
+          ]);
     final target = workspace
         .targets(entry)
         .where((match) => match.id == entry.target)
@@ -704,7 +769,7 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
         if (candidate['date'] != null &&
             candidate['start'] == null &&
             candidate['allDay'] != 'true')
-          '时刻精度：日期',
+          '未指定时刻',
         if (candidate.kind != AiKind.todo &&
             candidate['end'] == null &&
             candidate['allDay'] != 'true')
@@ -713,12 +778,6 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
           '地点未知',
       ],
     ];
-    final title = switch (candidate.action) {
-      AiAction.add => '新增 ${candidate.title}',
-      AiAction.supplement => '补充 ${candidate.title}',
-      AiAction.update => '变更 ${candidate.title}',
-      AiAction.cancel => '取消 ${candidate.title}',
-    };
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(10),
@@ -727,12 +786,9 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
           children: [
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(title),
+              title: Text(_actionLabel(candidate)),
               value: _selected.contains(i),
-              onChanged:
-                  _busy ||
-                      candidate.kind == AiKind.task ||
-                      candidate.uncertain.isNotEmpty
+              onChanged: _busy || problem != null
                   ? null
                   : (value) => setState(() {
                       if (value == true) {
@@ -752,12 +808,11 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
             for (final field in candidate.fields.entries.where(
               (e) => e.key != 'title',
             ))
-              Text('${aiFields[field.key]} · ${field.value}'),
-            if (missing.isNotEmpty) Text(missing.join(' · ')),
-            if (candidate.uncertain.isNotEmpty)
               Text(
-                '待核对 · ${candidate.uncertain.map((key) => aiFields[key]).join('、')}',
+                '${candidate.kind == AiKind.todo && field.key == "start" ? "截止时刻" : aiFields[field.key]} · ${field.value}',
               ),
+            if (missing.isNotEmpty) Text(missing.join(' · ')),
+
             if (candidate.evidence case final evidence?)
               Text('材料摘录 · $evidence'),
             for (final warning in warnings)
@@ -772,7 +827,31 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
                   onPressed: _busy ? null : () => _edit(i, candidate.kind),
                   child: const Text('编辑'),
                 ),
-                if (candidate.kind == AiKind.task)
+                if (candidate.action == AiAction.add)
+                  PopupMenuButton<AiKind>(
+                    enabled: !_busy,
+                    onSelected: (kind) => _edit(i, kind),
+                    itemBuilder: (_) => [
+                      for (final kind in [
+                        AiKind.schedule,
+                        AiKind.exam,
+                        AiKind.todo,
+                        AiKind.course,
+                      ])
+                        if (kind != candidate.kind)
+                          PopupMenuItem(
+                            value: kind,
+                            child: Text('改为${kind.label}'),
+                          ),
+                    ],
+                    child: const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Text('更换类型'),
+                    ),
+                  ),
+                if (candidate.kind == AiKind.task &&
+                    candidate.uncertain.isEmpty &&
+                    candidate.reviewReason == null)
                   TextButton(
                     onPressed: _busy ? null : () => _run(() => _slots(i)),
                     child: const Text('计算空闲'),
@@ -801,6 +880,13 @@ List<DropdownMenuItem<String>> _terms(AiImportWorkspace workspace) => [
     ),
 ];
 
+String _actionLabel(AiCandidate candidate) => switch (candidate.action) {
+  AiAction.add => '新增 ${candidate.title}',
+  AiAction.supplement => '补充 ${candidate.title}',
+  AiAction.update => '变更 ${candidate.title}',
+  AiAction.cancel => '取消 ${candidate.title}',
+};
+
 class _CandidateEditor extends StatefulWidget {
   const _CandidateEditor({required this.workspace, required this.initial});
   final AiImportWorkspace workspace;
@@ -811,6 +897,7 @@ class _CandidateEditor extends StatefulWidget {
 }
 
 class _CandidateEditorState extends State<_CandidateEditor> {
+  String? _problem;
   late AiAction _action = widget.initial.candidate.action;
   late String? _term = widget.initial.term;
   late String? _target = widget.initial.target;
@@ -872,6 +959,10 @@ class _CandidateEditorState extends State<_CandidateEditor> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (widget.initial.candidate.evidence case final source?)
+                Text('材料摘录 · $source'),
+              if (widget.initial.candidate.reviewReason case final reason?)
+                Text(reason),
               if (kind != AiKind.task)
                 DropdownButtonFormField<AiAction>(
                   initialValue: _action,
@@ -984,7 +1075,9 @@ class _CandidateEditorState extends State<_CandidateEditor> {
                       ? (_) => setState(() => _target = null)
                       : null,
                   decoration: InputDecoration(
-                    labelText: aiFields[field.key],
+                    labelText: field.key == 'start' && kind == AiKind.todo
+                        ? '截止时刻'
+                        : aiFields[field.key],
                     counterText: '',
                     hintText:
                         const {
@@ -995,6 +1088,8 @@ class _CandidateEditorState extends State<_CandidateEditor> {
                           'firstWeek',
                         }.contains(field.key)
                         ? 'YYYY-MM-DD'
+                        : {'start', 'end'}.contains(field.key)
+                        ? '08:30'
                         : null,
                     helperText:
                         widget.initial.candidate.uncertain.contains(field.key)
@@ -1032,12 +1127,27 @@ class _CandidateEditorState extends State<_CandidateEditor> {
         ),
       ),
       actions: [
+        if (_problem != null)
+          Text(
+            _problem!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('取消编辑'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, _selection()),
+          onPressed: () {
+            final selection = _selection();
+            final issue = kind == AiKind.task
+                ? null
+                : widget.workspace.problem(selection);
+            if (issue != null) {
+              setState(() => _problem = issue);
+              return;
+            }
+            Navigator.pop(context, selection);
+          },
           child: const Text('更新预览'),
         ),
       ],

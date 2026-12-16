@@ -96,7 +96,9 @@ class AiImportWorkspace {
   }) {
     final kind = _localKind(initial.kind);
     if (kind == null) return AiSelection(initial, term: term);
-    final add = RegExp(r'再(?:新)?增|另(?:建|加)|新增一次|再建|再创建').hasMatch(intent);
+    final add = RegExp(
+      r'^(请|帮我|请帮我)?(新增|添加|新建|再(?:新)?增|另(?:建|加)|再建|再创建)',
+    ).hasMatch(intent.trim());
     final actionHint = _changeIntent(intent);
     final changesDate =
         initial.action == AiAction.update || actionHint == AiAction.update;
@@ -131,6 +133,7 @@ class AiImportWorkspace {
     var target = add ? null : offered[initial.match];
     if (target != null &&
         (!allowed(target) ||
+            (title.isNotEmpty && !matchesTitle(target)) ||
             ambiguity ||
             (action == AiAction.supplement &&
                 priorDate == null &&
@@ -155,7 +158,10 @@ class AiImportWorkspace {
         action = AiAction.supplement;
         target = same.isNotEmpty ? same.singleOrNull : relevant.singleOrNull;
       }
-    } else if (!add && target == null && relevant.length == 1) {
+    } else if (!add &&
+        initial.match == null &&
+        target == null &&
+        relevant.length == 1) {
       target = relevant.single;
     }
     final candidate = AiCandidate(
@@ -163,6 +169,13 @@ class AiImportWorkspace {
       action,
       initial.fields,
       evidence: initial.evidence,
+      reviewReason:
+          initial.reviewReason ??
+          (action == AiAction.cancel && !RegExp('取消|删除|作废|撤销').hasMatch(intent)
+              ? '没有明确的取消指令，请编辑后确认操作。'
+              : action != initial.action && (add || actionHint != null)
+              ? '操作与原文不一致，请编辑并确认是新增还是变更。'
+              : null),
       uncertain: initial.uncertain,
       clear: action == AiAction.update ? initial.clear : const [],
     );
@@ -293,6 +306,43 @@ class AiImportWorkspace {
         continue;
       }
       yield (id: row.id, label: describeItem(row));
+    }
+  }
+
+  /// Blocking errors use the same validators as writes. Overlaps and
+  /// duplicate warnings are advisory and never authorize a write.
+  String? problem(AiSelection selection) {
+    final c = selection.candidate;
+    if (c.reviewReason != null) return c.reviewReason;
+    if (c.uncertain.isNotEmpty) {
+      final fields = c.uncertain.map((name) => aiFields[name]).join('、');
+      return '请编辑并核对$fields。没有依据的可选内容可留空。';
+    }
+    if (c.kind == AiKind.task) return '请先计算并选择一个空闲时段。';
+    if (c.action != AiAction.cancel && c.fields.isEmpty && c.clear.isEmpty) {
+      return c.action == AiAction.add
+          ? '只有新增指令，缺少事项内容。请编辑并补充名称或日期等信息。'
+          : '缺少变更内容。请编辑并填写要补充或修改的字段。';
+    }
+    if (c.action == AiAction.add &&
+        _localKind(c.kind) != null &&
+        selection.target != null) {
+      return '新增不能指定原事项。请重新选择操作。';
+    }
+    try {
+      if (_localKind(c.kind) != null) {
+        final previous = _previous(selection);
+        if (c.action != AiAction.cancel) _item(selection, previous);
+      } else {
+        _academic(selection);
+      }
+      return null;
+    } on AiFailure catch (e) {
+      return e.message;
+    } on ArgumentError {
+      return '日期或节次不符合所选学期，请编辑后重试。';
+    } on FormatException {
+      return '请核对日期和节次格式。';
     }
   }
 
@@ -491,6 +541,14 @@ class AiImportWorkspace {
     }
     final kind = _localKind(c.kind)!;
     final requestedTitle = c['title'];
+    for (final key in ['start', 'end']) {
+      try {
+        aiMinute(c[key]);
+      } on AiFailure {
+        final label = kind == ItemKind.todo ? '截止时刻' : aiFields[key]!;
+        throw AiFailure('请用 24 小时制填写$label，例如 08:30。');
+      }
+    }
     final obsoleteTitle =
         old != null &&
         requestedTitle != null &&
@@ -562,6 +620,12 @@ class AiImportWorkspace {
         : endMinute == null
         ? null
         : aiWall(lastDate ?? date!, endMinute).millisecondsSinceEpoch;
+    if (start != null && end != null && end <= start) {
+      throw const AiFailure('结束时间须晚于开始时间。跨天请填写结束日期。');
+    }
+    if (start == null && end != null && kind == ItemKind.schedule) {
+      throw const AiFailure('请补充日程的开始时刻。');
+    }
     if (c['allDay'] != null && !{'true', 'false'}.contains(c['allDay'])) {
       throw const AiFailure('全天字段只接受 true 或 false。');
     }
@@ -571,6 +635,9 @@ class AiImportWorkspace {
             start == null &&
             end == null &&
             old?.allDay == true;
+    if (allDay && (start != null || end != null)) {
+      throw const AiFailure('全天日程不能同时填写时刻，请清空时刻或关闭全天。');
+    }
     if (lastDate != null && end == null && !allDay) {
       throw const AiFailure('结束日期需要结束时刻或全天标记。');
     }
@@ -579,6 +646,9 @@ class AiImportWorkspace {
         : c['repeat'] == null
         ? old?.repeat
         : _enum(RepeatFrequency.values, c['repeat'], '重复规则');
+    if (repeat == null && c['until'] != null) {
+      throw const AiFailure('填写重复截止日期时，请同时选择每日或每周重复。');
+    }
     final finishDate = end != null ? civilDay(localInstant(end)) : null;
     if (selection.course != null &&
         !courses(
@@ -958,10 +1028,10 @@ class AiImportService {
       throw const AiFailure('事项或校历已有变化，请刷新预览后重新确认。');
     }
     final touched = <String>{};
-    for (final selection in selections) {
+    for (final (index, selection) in selections.indexed) {
       final c = selection.candidate;
-      if (c.uncertain.isNotEmpty) {
-        throw const AiFailure('请先核对标记不确定的候选。');
+      if (live.problem(selection) case final issue?) {
+        throw AiFailure('第${index + 1}条 · $issue');
       }
       if (_localKind(c.kind) != null) {
         final previous = live._previous(selection);

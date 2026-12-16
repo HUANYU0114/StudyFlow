@@ -94,6 +94,8 @@ const maxAiResponseBytes = 256 * 1024;
 class AiCancellation {
   final _cancelled = Completer<void>();
 
+  bool get cancelled => _cancelled.isCompleted;
+
   void cancel() {
     if (!_cancelled.isCompleted) _cancelled.complete();
   }
@@ -143,7 +145,10 @@ class OpenAiCompatibleProvider implements AiProvider {
       throw const AiFailure('当前配置未启用图片。请换用支持图片的模型，或手动输入通知。');
     }
     final client = HttpClient()..connectionTimeout = timeout;
-    Future<String> send() async {
+    Future<String> send({bool structured = true}) async {
+      if (request.cancellation?.cancelled == true) {
+        throw const AiFailure('已取消识别。');
+      }
       final connection = await client.postUrl(settings.completion);
       connection.followRedirects = false;
       connection.headers.contentType = ContentType.json;
@@ -156,7 +161,7 @@ class OpenAiCompatibleProvider implements AiProvider {
           jsonEncode({
             'model': settings.model,
             'stream': false,
-            'response_format': {'type': 'json_object'},
+            if (structured) 'response_format': {'type': 'json_object'},
             'messages': [
               {'role': 'system', 'content': request.rules},
               {
@@ -180,14 +185,28 @@ class OpenAiCompatibleProvider implements AiProvider {
         ),
       );
       final response = await connection.close();
+      // Retry once only when this endpoint explicitly rejects JSON mode.
+      // Never retry transport, permission, quota, or generation failures.
+      if (structured && {400, 422}.contains(response.statusCode)) {
+        final error = BytesBuilder(copy: false);
+        await for (final chunk in response) {
+          if (error.length + chunk.length > 8192) break;
+          error.add(chunk);
+        }
+        if (unsupportedAiJsonMode(
+          utf8.decode(error.takeBytes(), allowMalformed: true),
+        )) {
+          return send(structured: false);
+        }
+      }
       if (response.statusCode != 200) {
         throw AiFailure(switch (response.statusCode) {
           401 || 403 => '服务拒绝授权，请检查 API Key 和模型权限。',
           402 || 429 => '服务额度不足或请求频率受限。',
           400 || 404 || 422 =>
             request.images.isEmpty
-                ? '服务拒绝请求，请检查 Base URL、模型及 JSON 输出支持。'
-                : '图片识别失败，请确认服务和模型支持图片及 JSON 输出。',
+                ? '服务拒绝请求，请检查服务地址、模型名称或缩短材料。'
+                : '图片识别失败，请确认模型支持图片，或改用文字。',
           >= 300 && < 400 => '服务地址发生重定向，请填写最终 HTTPS 地址。',
           _ => 'AI 服务暂时不可用。',
         });
@@ -223,6 +242,36 @@ class OpenAiCompatibleProvider implements AiProvider {
   }
 }
 
+bool unsupportedAiJsonMode(String errorBody) {
+  try {
+    if (jsonDecode(errorBody) case {'error': final Map error}) {
+      final detail = [
+        error['param'],
+        error['code'],
+        error['message'],
+      ].whereType<String>().join(' ').toLowerCase();
+      return RegExp(
+            r'response_format|json_object|json mode',
+          ).hasMatch(detail) &&
+          RegExp(
+            r'unsupported|not supported|does not support|unknown parameter|unrecognized|not permitted|不支持',
+          ).hasMatch(detail);
+    }
+  } on FormatException {
+    return false;
+  }
+  return false;
+}
+
+String unwrapAiJson(String response) {
+  final value = response.trim();
+  final fence = RegExp(
+    r'^```(?:json)?\s*([\s\S]*?)\s*```$',
+    caseSensitive: false,
+  ).firstMatch(value);
+  return fence?[1] ?? value;
+}
+
 String readChatCompletion(String body) {
   if (jsonDecode(body) case {
     'choices': [
@@ -238,7 +287,7 @@ String readChatCompletion(String body) {
 bool containsAiKey(String content, String key) {
   if (content.contains(key)) return true;
   try {
-    final stack = <Object?>[jsonDecode(content)];
+    final stack = <Object?>[jsonDecode(unwrapAiJson(content))];
     while (stack.isNotEmpty) {
       switch (stack.removeLast()) {
         case String value when value.contains(key):
