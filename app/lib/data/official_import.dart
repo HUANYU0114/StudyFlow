@@ -308,7 +308,14 @@ class OfficialImportService {
     final withdrawals = <LocalItem>[];
     final examMatchCounts = <String, int>{};
     var receivedExams = 0;
-    if (exams is VerifiedExamList && !exams.fresh) {
+    if (exams is VerifiedExamList &&
+        (!exams.fresh ||
+            oldExams.any(
+              (item) =>
+                  item.updatedAtUtcMs > exams.capturedAt &&
+                  _pendingInTerm(item, exams.term, now),
+            ))) {
+      examMatchCounts['expiredSnapshot'] = 1;
       warnings.add('考试查询结果已过期，请重新读取考试安排。');
     } else if (exams != null) {
       final parsed = jwxt.parseExamArrangement(exams);
@@ -317,7 +324,10 @@ class OfficialImportService {
       } else {
         receivedExams = parsed.value!.length;
         final rejected = parsed.report.counters['exam.rows.rejected'] ?? 0;
-        if (rejected > 0) warnings.add('有 $rejected 行考试时间无效，已跳过。');
+        if (rejected > 0) {
+          examMatchCounts['invalidTime'] = rejected;
+          warnings.add('有 $rejected 行考试时间无效，已跳过。');
+        }
         final live =
             exams is VerifiedExamList &&
             exams.term.termId == examTermId &&
@@ -1027,9 +1037,10 @@ class OfficialImportService {
                 !reserved.contains(item.id) &&
                 item.title == exam.title &&
                 item.civilDate != null &&
-                !originalExamKey(
-                  item.sourceRecordId!,
-                ).startsWith('jwxt:exam:id:') &&
+                (exam.officialKey == null && bounds != null ||
+                    !originalExamKey(
+                      item.sourceRecordId!,
+                    ).startsWith('jwxt:exam:id:')) &&
                 (bounds == null
                     ? legacy && item.civilDate != day
                     : _pendingInTerm(item, bounds, now) &&

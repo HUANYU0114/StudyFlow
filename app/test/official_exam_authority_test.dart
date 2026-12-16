@@ -85,6 +85,17 @@ void main() {
     rules: ReminderRules(enabled: true),
     now: now,
   );
+  test('an earlier cached page cannot undo a fresher import', () async {
+    await apply([exam()]);
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    await db
+        .update(db.localItems)
+        .write(LocalItemsCompanion(updatedAtUtcMs: Value(stamp)));
+    final stale = await preview([], extra: {'examCapturedAt': stamp - 1000});
+    expect(stale.canImport, isFalse);
+    expect(stale.examMatchCounts['expiredSnapshot'], 1);
+  });
+
   test(
     'missed withdrawal then republished, ID appears and disappears',
     () async {

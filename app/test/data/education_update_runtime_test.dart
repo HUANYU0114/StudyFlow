@@ -51,6 +51,7 @@ class _Boundary extends EducationBoundary {
     stage: '读取',
     body: {'termScoped': true},
   );
+  EducationPageResult? examOverride;
   String venue = '测试考场 A101';
 
   @override
@@ -106,6 +107,7 @@ class _Boundary extends EducationBoundary {
     if (kind == EducationDataset.schedule) {
       return scheduleResult;
     }
+    if (examOverride != null) return examOverride!;
     return EducationPageResult(
       'ok',
       stage: '读取',
@@ -210,6 +212,51 @@ void main() {
       expect(boundary.officialLogins, 0);
     },
   );
+  test(
+    'background update holds unverified empty then withdraws on verified empty',
+    () async {
+      final database = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final boundary = _Boundary();
+      final updates = EducationUpdateRepository(database);
+      final items = DriftLocalItemRepository(database);
+      var changes = 0;
+      final runtime = EducationUpdateRuntime(
+        database,
+        boundary: boundary,
+        changed: () => changes++,
+      )..setForeground(true);
+      await updates.configure(true, 1, datasets: {EducationDataset.exams});
+      await updates.authenticated();
+      await runtime.run(now, immediate: true);
+      expect(await items.listActive(), hasLength(1));
+      boundary.examOverride = const EducationPageResult('empty', stage: '读取');
+      await runtime.run(now.add(const Duration(minutes: 36)), immediate: true);
+      expect(await items.listActive(), hasLength(1));
+      expect((await updates.read()).lastSuccess, now.millisecondsSinceEpoch);
+      boundary.examOverride = EducationPageResult(
+        'empty',
+        stage: '读取',
+        body: {
+          'examComplete': true,
+          'examTermId': boundary.collectedTerms.first,
+          'examCount': 0,
+          'examCapturedAt': DateTime.now().millisecondsSinceEpoch,
+          'diagnosis': {
+            'source': 'official_school',
+            'ready': true,
+            'route': '/student/for-std/exam-arrange/:detail',
+          },
+          'records': [],
+          'emptyScope': 'unfinished',
+        },
+      );
+      await runtime.run(now.add(const Duration(minutes: 76)), immediate: true);
+      expect(await items.listActive(), isEmpty);
+      expect(changes, 2);
+    },
+  );
+
   test(
     'resident Windows uses the existing session and reports expiry without signing in',
     () async {

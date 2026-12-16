@@ -256,8 +256,9 @@ class EducationUpdateRepository {
     if (!failed ||
         !notifyFailure ||
         !current.automatic ||
-        database.schemaVersion < 9)
+        database.schemaVersion < 9) {
       return false;
+    }
     // The explicit authentication branch has already recorded its own notice.
     if (kind == 'authentication') return true;
     final notice = BusinessNotice.event(
@@ -274,8 +275,9 @@ class EducationUpdateRepository {
       now: now,
     );
     final notices = NoticeRepository(database);
-    if ((await notices.list(now)).any((entry) => entry.id == notice.id))
+    if ((await notices.list(now)).any((entry) => entry.id == notice.id)) {
       return false;
+    }
     await notices.merge([notice], now);
     return true;
   });

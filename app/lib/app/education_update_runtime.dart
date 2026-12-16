@@ -441,8 +441,23 @@ class EducationUpdateRuntime {
             scheduleProblem != null;
         final rejected = <EducationDataset>{
           if (scheduleRejected) EducationDataset.schedule,
-          if (results[EducationDataset.exams]?.status == 'ok' &&
-              plan.receivedExams == 0)
+          if (enabled.contains(EducationDataset.exams) &&
+              (results[EducationDataset.exams]?.status == 'ok' &&
+                      plan.receivedExams == 0 ||
+                  results[EducationDataset.exams]?.status == 'empty' &&
+                      payload.exams is! VerifiedExamList ||
+                  plan.examMatchCounts.keys.any(
+                    const {
+                      'expiredSnapshot',
+                      'invalidTime',
+                      'unknownName',
+                      'conflictingCode',
+                      'ambiguousReschedule',
+                      'ambiguousActiveSameSource',
+                      'conflictingIncomingRows',
+                      'keptEditedIdentity',
+                    }.contains,
+                  )))
             EducationDataset.exams,
           if (results[EducationDataset.grades]?.available == true &&
               (gradePlan == null ||

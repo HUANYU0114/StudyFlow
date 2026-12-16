@@ -223,6 +223,10 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
   List<EducationDataset> get _unfinished =>
       _kinds.where((kind) => _results[kind]?.available != true).toList();
 
+  bool get _canPreviewCollected =>
+      _results.values.any((result) => result.hasRecords) ||
+      _results[EducationDataset.exams]?.status == 'empty';
+
   Future<void> _collect() => _run(() async {
     final term = _selected;
     if (term == null) return;
@@ -276,9 +280,7 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
         });
       }
     }
-    if (!_cancelled &&
-        mounted &&
-        _results.values.any((result) => result.hasRecords)) {
+    if (!_cancelled && mounted && _canPreviewCollected) {
       await _previewCollected();
     }
   });
@@ -436,6 +438,10 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
       gradeLabels: gradeLabels,
       partialGrades: gradePage?.status == 'partial',
       notices: [
+        if (!gradesOnly &&
+            _results[EducationDataset.exams]?.status == 'empty' &&
+            payload.exams is! VerifiedExamList)
+          '考试列表为空，但未能确认查询范围和完整性，已保留原安排。',
         for (final entry in _results.entries)
           if ((!gradesOnly || entry.key == EducationDataset.grades) &&
               !entry.value.available)
@@ -1018,7 +1024,7 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
                             : '开始导入',
                       ),
                     ),
-                    if (_results.values.any((result) => result.hasRecords))
+                    if (_canPreviewCollected)
                       OutlinedButton(
                         onPressed: _busy ? null : () => _run(_previewCollected),
                         child: const Text('查看预览'),

@@ -253,7 +253,7 @@ void main() {
               'campus': c,
               'rows': [
                 for (final area in ['教西', '教东'])
-                  {'name': area + 'C1-204', 'mask': '1111111111111'},
+                  {'name': '${area}C1-204', 'mask': '1111111111111'},
               ],
             },
         ],
