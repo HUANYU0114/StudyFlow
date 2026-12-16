@@ -57,6 +57,7 @@ class WidgetSlot {
     this.occurrenceKey,
     this.revision,
     this.instanceId,
+    this.isCourse = false,
     this.startsAtUtcMs,
     this.endsAtUtcMs,
     this.dueAtUtcMs,
@@ -79,6 +80,8 @@ class WidgetSlot {
   final String? occurrenceKey;
   final int? revision;
   final String? instanceId;
+  // Only the Android widget feed splits lessons from personal schedules.
+  final bool isCourse;
   final String title;
 
   /// 0 = 四小时优先窗口内 / 进行中 / 逾期；1 = 其余。
@@ -436,6 +439,7 @@ class WidgetProjection {
           kind: WidgetKind.schedule,
           itemId: entry.local?.item.id ?? entry.lesson!.courseId,
           instanceId: entry.key,
+          isCourse: entry.kind == CalendarBusinessKind.course,
           occurrenceKey: entry.local?.completionKey,
           title: entry.title,
           band: band,

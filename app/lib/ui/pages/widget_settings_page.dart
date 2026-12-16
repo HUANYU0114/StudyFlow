@@ -502,9 +502,12 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
           padding: const EdgeInsets.all(16),
           children: [
             if (Platform.isAndroid) ...[
-              const Text('从启动器添加学序 4×2 或 4×4。每个组件的外观及条数独立保存。'),
+              const Text(
+                '在桌面长按空白处，添加学序 4×2 或 4×4。长按已添加的组件，拖动边框可调整宽高。可调整的范围取决于桌面应用。',
+              ),
               ListTile(
                 title: const Text('管理已添加的组件'),
+                subtitle: const Text('分别调整显示内容、顺序、条数和外观'),
                 onTap: () => mobileWidgetChannel.invokeMethod<void>('settings'),
               ),
             ],

@@ -1,6 +1,5 @@
 package app.studyflow.mobile
 
-import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -39,7 +38,9 @@ class CompactStudyWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) =
         StudyWidget.update(c)
     override fun onAppWidgetOptionsChanged(c: Context, m: AppWidgetManager, id: Int, options: Bundle) =
-        StudyWidget.update(c)
+        StudyWidget.resize(c, id, options)
+    override fun onRestored(c: Context, old: IntArray, new: IntArray) =
+        StudyWidget.restore(c, old, new)
     override fun onDeleted(c: Context, ids: IntArray) = StudyWidget.remove(c, ids)
     override fun onReceive(c: Context, i: Intent) {
         super.onReceive(c, i)
@@ -51,7 +52,9 @@ class DetailedStudyWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) =
         StudyWidget.update(c)
     override fun onAppWidgetOptionsChanged(c: Context, m: AppWidgetManager, id: Int, options: Bundle) =
-        StudyWidget.update(c)
+        StudyWidget.resize(c, id, options)
+    override fun onRestored(c: Context, old: IntArray, new: IntArray) =
+        StudyWidget.restore(c, old, new)
     override fun onDeleted(c: Context, ids: IntArray) = StudyWidget.remove(c, ids)
     override fun onReceive(c: Context, i: Intent) {
         super.onReceive(c, i)
@@ -124,6 +127,23 @@ internal object StudyWidget {
             }
     }
 
+    // Reuse the last published snapshot on every drag. A resize must not
+    // schedule a new background job or disturb another instance's alarms.
+    fun resize(c: Context, id: Int, options: Bundle) {
+        val detailed = instances(c).firstOrNull { it.first == id }?.second ?: return
+        renderOne(c, id, detailed, options, document(c), System.currentTimeMillis())
+    }
+
+    fun restore(c: Context, old: IntArray, new: IntArray) {
+        if (old.size != new.size) return
+        val source = prefs(c)
+        val stored = old.mapNotNull { id -> source.getString("style.$id", null)?.let { id to it } }.toMap()
+        val editor = source.edit()
+        old.forEach { editor.remove("style.$it") }
+        WidgetPolicy.remap(stored, old, new).forEach { (id, value) -> editor.putString("style.$id", value) }
+        editor.apply()
+    }
+
     fun update(c: Context) {
         render(c)
         schedule(c)
@@ -151,7 +171,7 @@ internal object StudyWidget {
 
     fun receive(c: Context, i: Intent) {
         when (i.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED, REFRESH -> update(c)
             COUNTDOWN_BOUNDARY, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> render(c)
             CLICK -> {
@@ -179,7 +199,7 @@ internal object StudyWidget {
 
     fun saveStyle(c: Context, id: Int, style: JSONObject) {
         prefs(c).edit().putString("style.$id",style.toString()).apply()
-        render(c)
+        update(c)
     }
 
     private fun minimumSize(options: Bundle, detailed: Boolean) = SizeF(
@@ -199,24 +219,57 @@ internal object StudyWidget {
     private fun fontFactor(style: JSONObject): Float =
         style.optInt("fontPercent", 100).coerceIn(85, 130) / 100f
 
-    private enum class Section(val key: String, val feedKey: String, val title: String, val ink: Int) {
+    internal enum class Section(val key: String, val feedKey: String, val title: String, val ink: Int) {
         EXAM("exam", "exams", "考试", 0xffc34d68.toInt()),
-        SCHEDULE("schedule", "schedules", "课程与日程", 0xff9174d4.toInt()),
+        COURSE("course", "schedules", "课程", 0xff9174d4.toInt()),
+        SCHEDULE("schedule", "schedules", "日程", 0xff9174d4.toInt()),
         TODO("todo", "todos", "待办", 0xff398a79.toInt()),
     }
 
-    private data class SectionRows(val section: Section, val rows: List<JSONObject>, val preferred: Int)
+    private data class SectionRows(
+        val section: Section, val rows: List<JSONObject>, val preferred: Int,
+        val title: String, val total: Int,
+    )
 
-    private fun sections(feed: JSONObject, style: JSONObject, now: Long): List<SectionRows> =
-        Section.entries.filter { style.optBoolean("show-${it.key}", true) }.mapNotNull { section ->
+    fun order(style: JSONObject): List<String> {
+        val keys = style.optJSONArray("order") ?: return WidgetPolicy.modules
+        return WidgetPolicy.order(List(keys.length()) { keys.optString(it) })
+    }
+
+    // Existing users configured one mixed schedule section and a priority
+    // count, not a hard cap. Preserve it until they opt into module editing.
+    fun legacy(style: JSONObject) = style.length() > 0 && !style.has("order") && !style.has("version")
+
+    private fun sections(feed: JSONObject, style: JSONObject, now: Long): List<SectionRows> {
+        val mixed = legacy(style)
+        return order(style).mapNotNull { key ->
+            val section = Section.entries.firstOrNull { it.key == key } ?: return@mapNotNull null
+            if (mixed && section == Section.COURSE) return@mapNotNull null
+            if (!style.optBoolean("show-$key", true)) return@mapNotNull null
             val items = feed.optJSONArray(section.feedKey) ?: return@mapNotNull null
             val rows = (0 until items.length()).mapNotNull(items::optJSONObject).filter { row ->
-                section != Section.EXAM || row.optLong("endsAtUtcMs").let { it == 0L || it > now }
+                val expires = row.optLong("expiresAtUtcMs", row.optLong("endsAtUtcMs"))
+                if (expires > 0 && expires <= now) return@filter false
+                // v10001 emitted an instanceId for personal events too. Old
+                // snapshots stay in the mixed section until the next publish.
+                when (section) {
+                    Section.COURSE -> row.optBoolean("isCourse")
+                    Section.SCHEDULE -> mixed || !row.optBoolean("isCourse")
+                    else -> true
+                }
             }
-            if (rows.isEmpty()) null else SectionRows(
-                section, rows, style.optInt(section.key, 2).coerceIn(1, 6),
-            )
+            if (rows.isEmpty()) return@mapNotNull null
+            val title = when {
+                section != Section.SCHEDULE -> section.title
+                rows.all { it.optBoolean("isCourse") } -> "课程"
+                rows.any { !it.has("isCourse") || it.optBoolean("isCourse") } -> "课程与日程"
+                else -> section.title
+            }
+            val preferred = style.optInt(key, 2).coerceIn(1, 6)
+            val limit = if (mixed) 24 else style.optInt("max-$key", 6).coerceIn(1, 10)
+            SectionRows(section, rows.take(limit), preferred, title, rows.size)
         }
+    }
 
     // Use the same font metrics as the one-line TextViews (including nonlinear
     // SP scaling). Budget in physical pixels to match the launcher's rounding.
@@ -225,35 +278,10 @@ internal object StudyWidget {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
     }.lineHeight
 
-    private fun fitRows(
-        groups: List<SectionRows>, height: Int, rowHeight: Int, headingHeight: Int, examHeight: (JSONObject) -> Int,
-    ): List<Int> {
-        val counts = MutableList(groups.size) { 0 }
-        var remaining = height
-        fun cost(index: Int): Int {
-            val group = groups[index]
-            if (group.section == Section.EXAM) return examHeight(group.rows[counts[index]])
-            return rowHeight + if (counts[index] == 0) headingHeight else 0
-        }
-        while (remaining >= rowHeight) {
-            val eligible = groups.indices.filter { index ->
-                counts[index] < groups[index].rows.size &&
-                    cost(index) <= remaining
-            }
-            val next = eligible.firstOrNull { counts[it] == 0 }
-                ?: eligible.filter { counts[it] < groups[it].preferred }.minByOrNull { counts[it] }
-                ?: eligible.minByOrNull { groups[it].rows[counts[it]].optInt("band") }
-                ?: break
-            remaining -= cost(next)
-            counts[next]++
-        }
-        return counts
-    }
-
     // Size is expressed in dp. The bitmap uses one pixel per logical dp at
     // typical launcher sizes, keeping corner radii proportional on any density.
     private fun background(size: SizeF, radiusDp: Int, color: Int): Bitmap {
-        val scale = min(1f, 480f / maxOf(size.width, size.height))
+        val scale = min(1f, 240f / maxOf(size.width, size.height))
         val width = (size.width * scale).roundToInt().coerceAtLeast(1)
         val height = (size.height * scale).roundToInt().coerceAtLeast(1)
         val radius = min(radiusDp * scale, min(width, height) / 4f)
@@ -351,8 +379,7 @@ internal object StudyWidget {
     fun render(c: Context) {
         val ids = instances(c)
         if (ids.isEmpty()) return
-        val doc = try { JSONObject(prefs(c).getString("feed","{}") ?: "{}") }
-            catch (_: Exception) { JSONObject() }
+        val doc = document(c)
         val feed = doc.optJSONObject("feed") ?: JSONObject()
         val m = AppWidgetManager.getInstance(c)
         val now = System.currentTimeMillis()
@@ -366,34 +393,47 @@ internal object StudyWidget {
         if (boundary > now) alarm.set(AlarmManager.RTC, boundary, refresh)
         else alarm.cancel(refresh)
         for ((id, detailed) in ids) {
-            val style = style(c,id)
-            val options = m.getAppWidgetOptions(id)
-            val sizes = launcherSizes(options)
-            val fallback = minimumSize(options, detailed)
-            fun layout(size: SizeF) = layout(c, id, detailed, size, style, doc, now)
-            val views = if (Build.VERSION.SDK_INT >= 31 && sizes.size in 1..4) {
-                RemoteViews(sizes.associateWith(::layout))
-            } else {
-                val maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
-                val maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
-                if (maxWidth > 0 && maxHeight > 0) {
-                    val landscape = SizeF(maxWidth.toFloat(), fallback.height)
-                    val portrait = SizeF(fallback.width, maxHeight.toFloat())
-                    if (landscape == portrait) layout(portrait)
-                    else RemoteViews(layout(landscape), layout(portrait))
-                } else layout(fallback)
-            }
-            m.updateAppWidget(id, views)
+            renderOne(c, id, detailed, m.getAppWidgetOptions(id), doc, now)
         }
+    }
+
+    private fun document(c: Context) = try {
+        JSONObject(prefs(c).getString("feed", "{}") ?: "{}")
+    } catch (_: Exception) { JSONObject() }
+
+    private fun sizes(options: Bundle, detailed: Boolean): List<SizeF> {
+        val reported = launcherSizes(options)
+        // Bound the bitmap and parcel budget on hosts reporting many sizes.
+        if (reported.size in 1..4) return reported
+        val min = minimumSize(options, detailed)
+        val w = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH).toFloat()
+        val h = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).toFloat()
+        if (w <= 0 || h <= 0) return listOf(min)
+        return listOf(SizeF(w, min.height), SizeF(min.width, h)).distinct()
+    }
+
+    private fun renderOne(c: Context, id: Int, detailed: Boolean, options: Bundle, doc: JSONObject, now: Long) {
+        val style = style(c, id)
+        val optionsDp = sizes(options, detailed)
+        fun layout(size: SizeF) = layout(c, id, detailed, size, style, doc, now)
+        val views = when {
+            optionsDp.size == 1 -> layout(optionsDp.first())
+            Build.VERSION.SDK_INT >= 31 && launcherSizes(options).size in 2..4 ->
+                RemoteViews(optionsDp.associateWith(::layout))
+            else -> RemoteViews(layout(optionsDp.first()), layout(optionsDp.last()))
+        }
+        AppWidgetManager.getInstance(c).updateAppWidget(id, views)
     }
 
     fun preview(c: Context, id: Int, style: JSONObject): Pair<SizeF, RemoteViews>? {
         val info = AppWidgetManager.getInstance(c).getAppWidgetInfo(id) ?: return null
         val detailed = info.provider.className == DetailedStudyWidget::class.java.name
         val options = AppWidgetManager.getInstance(c).getAppWidgetOptions(id)
-        val size = launcherSizes(options).minByOrNull { it.width * it.height } ?: minimumSize(options, detailed)
-        val doc = try { JSONObject(prefs(c).getString("feed", "{}") ?: "{}") }
-            catch (_: Exception) { JSONObject() }
+        val candidates = sizes(options, detailed)
+        val portrait = c.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        val size = if (portrait) candidates.minBy { it.width / it.height }
+            else candidates.maxBy { it.width / it.height }
+        val doc = document(c)
         return size to layout(c, id, detailed, size, style, doc, System.currentTimeMillis(), preview = true)
     }
 
@@ -418,41 +458,37 @@ internal object StudyWidget {
         views.setImageViewBitmap(R.id.widget_background, background(
             size, style.optInt("radius", 16).coerceIn(0, 32), (bg and 0x00ffffff) or (alpha shl 24),
         ))
-        views.setTextViewText(R.id.widget_title, "学序   ·   " + format(now, "M月d日"))
+        val groups = sections(feed, style, now)
+        val profile = WidgetPolicy.profile(size.width, size.height, factor,
+            c.resources.configuration.fontScale, detailed, groups.size)
+        val dateLabel = format(now, "M月d日")
+        views.setTextViewText(R.id.widget_title, if (profile.tight) dateLabel else "学序   ·   $dateLabel")
         views.setTextColor(R.id.widget_title, readableInk(
             if (dark) 0xffdac8ff.toInt() else 0xff5e427d.toInt(), bg,
         ))
         views.setTextColor(R.id.widget_footer,foreground)
-        views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, 13 * factor)
+        views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, profile.titleSp)
         views.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 10 * factor)
         if (!preview) views.setOnClickPendingIntent(R.id.widget_title, open(c,id,"calendar",null))
         views.removeAllViews(R.id.widget_rows)
         fun dp(dp: Float): Int = (dp * c.resources.displayMetrics.density).roundToInt()
-        val availableGroups = sections(feed, style, now)
-        val groups = if (!detailed && availableGroups.any { it.section == Section.EXAM }) {
-            availableGroups.sortedBy { group ->
-                when (group.section) {
-                    Section.EXAM -> 0
-                    Section.TODO -> 1
-                    Section.SCHEDULE -> 2
-                }
-            }
-        } else availableGroups
-        val total = groups.sumOf { it.rows.size }
+        val total = groups.sumOf { it.total }
+        val stale = feed.optLong("validUntilUtcMs", 0) <= now
         val statusLabel = when {
-            feed.optLong("validUntilUtcMs", 0) <= now -> "等待刷新 · 打开学序"
-            pending(c).length() > 0 -> "待办操作待本机确认"
-            total == 0 -> "暂无事项"
+            stale -> if (profile.tight) "打开学序刷新" else "等待刷新 · 打开学序"
+            pending(c).length() > 0 -> "待办更新中"
+            total == 0 && !style.optBoolean("show-quote", true) -> "暂无事项"
             else -> ""
         }
-        val rowSp = 14 * factor
-        val detailSp = 11 * factor
-        val headingSp = 11 * factor
-        val headingHeight = lineHeight(c, headingSp) + dp(2f)
-        val rowHeight = maxOf(dp(24f), maxOf(lineHeight(c, rowSp), lineHeight(c, detailSp)) + dp(4f))
+        val rowSp = profile.bodySp
+        val detailSp = profile.labelSp
+        val headingSp = profile.labelSp
+        val headingHeight = if (profile.tight) 0 else lineHeight(c, headingSp) + dp(2f)
+        val rowLine = lineHeight(c, rowSp)
         val detailLine = lineHeight(c, detailSp)
+        val rowHeight = maxOf(dp(24f), maxOf(rowLine, detailLine) + 2 * dp(2f))
         val footerHeight = maxOf(dp(12f), lineHeight(c, 10 * factor))
-        val bodyHeight = dp(size.height) - 2 * dp(5f) - maxOf(dp(18f), lineHeight(c, 13 * factor))
+        val bodyHeight = dp(size.height) - 2 * dp(5f) - maxOf(dp(18f), lineHeight(c, profile.titleSp))
         val titlePaint = TextView(c).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, rowSp)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -460,139 +496,201 @@ internal object StudyWidget {
         val detailPaint = TextView(c).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, detailSp)
         }.paint
-        val examWidth = dp(size.width) - dp(32f)
+        val twoColumns = profile.columns == 2
+        views.removeAllViews(R.id.widget_rows_other)
+        views.setViewVisibility(R.id.widget_rows_other, if (twoColumns) View.VISIBLE else View.GONE)
+        val gap = if (twoColumns) dp(6f) else 0
+        views.setViewPadding(R.id.widget_rows, 0, 0, gap, 0)
+        views.setViewPadding(R.id.widget_rows_other, gap, 0, 0, 0)
+        val width = (dp(size.width) - 2 * dp(10f)) / profile.columns - gap
+        val examWidth = width - 2 * dp(5f)
         fun titleLines(slot: JSONObject) =
-            if (titlePaint.measureText(slot.optString("title")) > examWidth) 2 else 1
+            if (!profile.tight && titlePaint.measureText(slot.optString("title")) > examWidth) 2 else 1
         fun examHeight(slot: JSONObject) =
-            lineHeight(c, rowSp) * titleLines(slot) + detailLine + dp(6f) + 2
-        var counts = fitRows(groups, bodyHeight, rowHeight, headingHeight, ::examHeight)
-        val hasFooter = statusLabel.isNotEmpty() || counts.sum() < total
-        val available = bodyHeight - if (hasFooter) footerHeight else 0
-        if (hasFooter) counts = fitRows(groups, available, rowHeight, headingHeight, ::examHeight)
-        val used = groups.indices.sumOf { index ->
-            if (groups[index].section == Section.EXAM) {
-                groups[index].rows.take(counts[index]).sumOf(::examHeight)
-            } else if (counts[index] > 0) {
-                counts[index] * rowHeight + headingHeight
-            } else 0
+            rowLine * titleLines(slot) + detailLine + 2 * dp(3f) + 2
+        val blocks = groups.map { group ->
+            if (group.section == Section.EXAM) WidgetPolicy.Block(0, group.rows.map(::examHeight), group.preferred)
+            else WidgetPolicy.Block(headingHeight, List(group.rows.size) { rowHeight }, group.preferred)
         }
-        var remaining = available - used
-        val displayOrder = listOf(Section.EXAM, Section.SCHEDULE, Section.TODO)
-        for (section in displayOrder) {
-            val index = groups.indexOfFirst { it.section == section }
-            if (index < 0 || counts[index] == 0) continue
-            val heading = RemoteViews(c.packageName, R.layout.study_widget_section_title)
-            val rows = groups[index].rows.take(counts[index])
-            val title = if (section != Section.SCHEDULE) section.title else when {
-                rows.all { it.has("instanceId") } -> "课程"
-                rows.none { it.has("instanceId") } -> "日程"
-                else -> section.title
+        val columns = WidgetPolicy.columns(blocks, bodyHeight, profile.columns)
+        fun plan(height: Int) = columns.map { WidgetPolicy.fit(blocks.slice(it), height) }
+        val full = plan(bodyHeight)
+        val needFooter = statusLabel.isNotEmpty() || full.sumOf { it.counts.sum() } < total
+        val reduced = if (needFooter) plan(bodyHeight - footerHeight) else full
+        // Never evict the only useful row for a count.
+        val footer = needFooter && (total == 0 || reduced.any { it.counts.sum() > 0 } || full.all { it.counts.sum() == 0 })
+        val plans = if (footer) reduced else full
+        val extra = total - plans.sumOf { it.counts.sum() }
+        val order = order(style)
+        val quoteIndex = order.indexOf("quote")
+        val quoteColumn = columns.indexOfFirst { column ->
+            column.any { order.indexOf(groups[it].section.key) > quoteIndex }
+        }.takeIf { it >= 0 } ?: columns.lastIndex
+        var hasQuote = false
+        for ((column, indices) in columns.withIndex()) {
+            val container = if (column == 0) R.id.widget_rows else R.id.widget_rows_other
+            val plan = plans[column]
+            var remaining = plan.remaining
+            val content = indices.mapNotNull { i ->
+                val rows = groups[i].rows.take(plan.counts[i - indices.first])
+                if (rows.isEmpty()) null else groups[i].copy(rows = rows)
             }
-            heading.setTextViewText(R.id.widget_section_title, title)
-            heading.setTextViewTextSize(R.id.widget_section_title, TypedValue.COMPLEX_UNIT_SP, headingSp)
-            heading.setTextColor(R.id.widget_section_title, readableInk(section.ink, bg))
-            if (section != Section.EXAM) views.addView(R.id.widget_rows, heading)
-            for ((rowIndex, slot) in rows.withIndex()) {
-                val kind = section.key
-                val key = "$kind/$rowIndex"
-                if (section == Section.EXAM) {
-                    val row = RemoteViews(c.packageName, R.layout.study_widget_row_exam)
-                    val examSurface = if (dark) 0xff462a38.toInt() else 0xfff8eaee.toInt()
-                    val examInk = if (dark) 0xfff6b2b9.toInt() else 0xffa23b48.toInt()
-                    val start = slot.optLong("startsAtUtcMs")
-                    val remaining = start - now
-                    val clock = when {
-                        start <= 0 -> ""
-                        remaining <= 0 -> "已开考"
-                        remaining <= COUNTDOWN_STEP_MS -> "即将开考"
-                        remaining <= COUNTDOWN_WINDOW_MS -> {
-                            val minutes = ((remaining - 1) / COUNTDOWN_STEP_MS + 1) * 5
-                            "约${minutes}分钟"
+            val details = mutableSetOf<JSONObject>()
+            for (group in content) {
+                if (!profile.details || group.section == Section.EXAM) continue
+                for (slot in group.rows) {
+                    if (remaining >= detailLine && slot.optString("location").isNotBlank()) {
+                        details.add(slot)
+                        remaining -= detailLine
+                    }
+                }
+            }
+            fun statement() {
+                if (hasQuote || column != quoteColumn || !style.optBoolean("show-quote", true) ||
+                    stale || extra > 0 || remaining < detailLine + 2 * dp(4f)) return
+                val phrases = doc.optJSONArray("statements") ?: return
+                val useTitle = total == 0 && remaining >= 2 * rowLine + 2 * dp(4f)
+                val paint = if (useTitle) titlePaint else detailPaint
+                val lines = if (remaining >= 2 * (if (useTitle) rowLine else detailLine) + 2 * dp(4f)) 2 else 1
+                val candidates = List(phrases.length()) { phrases.optString(it) }.filter(String::isNotBlank)
+                val text = candidates.firstOrNull { paint.measureText(it) <= width }
+                    ?: candidates.firstOrNull { lines > 1 && paint.measureText(it) <= width * 1.75f }
+                    ?: return
+                val quote = RemoteViews(c.packageName, R.layout.study_widget_quote)
+                quote.setTextViewText(R.id.widget_quote, text)
+                quote.setInt(R.id.widget_quote, "setMaxLines", lines)
+                quote.setTextColor(R.id.widget_quote, readableInk(mixColor(foreground, bg, .25f), bg))
+                quote.setTextViewTextSize(R.id.widget_quote, TypedValue.COMPLEX_UNIT_SP, if (useTitle) rowSp else detailSp)
+                if (!preview) quote.setOnClickPendingIntent(R.id.widget_quote, open(c,id,"calendar",null))
+                views.addView(container, quote)
+                hasQuote = true
+            }
+            for ((section, rows, _, title) in content) {
+                if (order.indexOf(section.key) > quoteIndex) statement()
+                if (section != Section.EXAM && headingHeight > 0) {
+                    val heading = RemoteViews(c.packageName, R.layout.study_widget_section_title)
+                    heading.setTextViewText(R.id.widget_section_title, title)
+                    heading.setTextViewTextSize(R.id.widget_section_title, TypedValue.COMPLEX_UNIT_SP, headingSp)
+                    heading.setTextColor(R.id.widget_section_title, readableInk(section.ink, bg))
+                    views.addView(container, heading)
+                }
+                for ((rowIndex, slot) in rows.withIndex()) {
+                    val kind = section.key
+                    val key = "$kind/$rowIndex"
+                    if (section == Section.EXAM) {
+                        val row = RemoteViews(c.packageName, R.layout.study_widget_row_exam)
+                        val examSurface = if (dark) 0xff462a38.toInt() else 0xfff8eaee.toInt()
+                        val examInk = if (dark) 0xfff6b2b9.toInt() else 0xffa23b48.toInt()
+                        val start = slot.optLong("startsAtUtcMs")
+                        val remaining = start - now
+                        val clock = when {
+                            start <= 0 -> ""
+                            remaining <= 0 -> "已开考"
+                            remaining <= COUNTDOWN_STEP_MS -> "即将开考"
+                            remaining <= COUNTDOWN_WINDOW_MS -> {
+                                val minutes = ((remaining - 1) / COUNTDOWN_STEP_MS + 1) * 5
+                                "约${minutes}分钟"
+                            }
+                            else -> ""
                         }
-                        else -> ""
+                        val date = if (start == 0L) slot.optString("day").takeLast(5) else dateAndTime(start, now)
+                        val venue = slot.optString("location")
+                        val subtitle = "$date · $venue"
+                        val clockWidth = detailPaint.measureText(clock)
+                        val showVenue = venue.isNotBlank() && style.optBoolean("showExamVenue", true) &&
+                            detailPaint.measureText(subtitle) + clockWidth + dp(8f) <= examWidth
+                        row.setInt(R.id.row_exam, "setBackgroundColor", (examSurface and 0x00ffffff) or (alpha shl 24))
+                        row.setTextViewText(R.id.row_name, slot.optString("title"))
+                        row.setInt(R.id.row_name, "setMaxLines", titleLines(slot))
+                        val dateText = when {
+                            showVenue -> subtitle
+                            clock.isNotEmpty() && detailPaint.measureText(date) + clockWidth + dp(8f) > examWidth -> ""
+                            else -> date
+                        }
+                        row.setTextViewText(R.id.row_detail, dateText)
+                        row.setTextViewText(R.id.row_time, clock)
+                        row.setTextColor(R.id.row_name, readableInk(examInk, examSurface))
+                        row.setTextColor(R.id.row_detail, readableInk(examInk, examSurface))
+                        row.setTextColor(R.id.row_time, readableInk(examInk, examSurface))
+                        row.setTextViewTextSize(R.id.row_name, TypedValue.COMPLEX_UNIT_SP, rowSp)
+                        for (field in listOf(R.id.row_time, R.id.row_detail)) {
+                            row.setTextViewTextSize(field, TypedValue.COMPLEX_UNIT_SP, detailSp)
+                        }
+                        row.setViewVisibility(R.id.row_time, if (clock.isEmpty()) View.GONE else View.VISIBLE)
+                        if (!preview) row.setOnClickPendingIntent(R.id.row_exam, open(c, id, kind, slot, key))
+                        views.addView(container, row)
+                        continue
                     }
-                    val date = if (start == 0L) slot.optString("day").takeLast(5) else dateAndTime(start, now)
-                    val venue = slot.optString("location")
-                    val subtitle = "$date · $venue"
-                    val clockWidth = detailPaint.measureText(clock)
-                    val showVenue = venue.isNotBlank() && style.optBoolean("showExamVenue", true) &&
-                        detailPaint.measureText(subtitle) + clockWidth + dp(8f) <= examWidth
-                    row.setInt(R.id.row_exam, "setBackgroundColor", (examSurface and 0x00ffffff) or (alpha shl 24))
+                    val showDetails = slot in details
+                    val row = RemoteViews(c.packageName,
+                        if (showDetails) R.layout.study_widget_row_detail else R.layout.study_widget_row)
+                    val item = slot.optString("itemId")
                     row.setTextViewText(R.id.row_name, slot.optString("title"))
-                    row.setInt(R.id.row_name, "setMaxLines", titleLines(slot))
-                    row.setTextViewText(R.id.row_detail, if (showVenue) subtitle else date)
-                    row.setTextViewText(R.id.row_time, clock)
-                    row.setTextColor(R.id.row_name, readableInk(examInk, examSurface))
-                    row.setTextColor(R.id.row_detail, readableInk(examInk, examSurface))
-                    row.setTextColor(R.id.row_time, readableInk(examInk, examSurface))
+                    val time = when (kind) {
+                        "todo" -> when (slot.optString("timeShape")) {
+                            "date" -> slot.optString("day").takeLast(5)
+                            "dateTime", "clock" -> dateAndTime(slot.optLong("dueAtUtcMs"), now)
+                            else -> ""
+                        }
+                        else -> if (slot.optBoolean("allDay")) {
+                            val day = slot.optString("day")
+                            if (day == format(now, "yyyy-MM-dd")) "全天" else day.takeLast(5) + " 全天"
+                        } else {
+                            dateAndTime(slot.optLong("startsAtUtcMs"), now)
+                        }
+                    }
+                    val location = slot.optString("location")
                     row.setTextViewTextSize(R.id.row_name, TypedValue.COMPLEX_UNIT_SP, rowSp)
-                    for (field in listOf(R.id.row_time, R.id.row_detail)) {
-                        row.setTextViewTextSize(field, TypedValue.COMPLEX_UNIT_SP, detailSp)
+                    row.setTextViewTextSize(R.id.row_time, TypedValue.COMPLEX_UNIT_SP, detailSp)
+                    if (showDetails) {
+                        row.setTextViewTextSize(R.id.row_detail, TypedValue.COMPLEX_UNIT_SP, detailSp)
                     }
-                    row.setViewVisibility(R.id.row_time, if (clock.isEmpty()) View.GONE else View.VISIBLE)
-                    if (!preview) row.setOnClickPendingIntent(R.id.row_exam, open(c, id, kind, slot, key))
-                    views.addView(R.id.widget_rows, row)
-                    continue
-                }
-                val showDetails = detailed && slot.optString("location").isNotBlank() &&
-                    remaining >= detailLine
-                if (showDetails) remaining -= detailLine
-                val row = RemoteViews(c.packageName,
-                    if (showDetails) R.layout.study_widget_row_detail else R.layout.study_widget_row)
-                val item = slot.optString("itemId")
-                row.setTextViewText(R.id.row_name, slot.optString("title"))
-                val time = when (kind) {
-                    "todo" -> when (slot.optString("timeShape")) {
-                        "date" -> slot.optString("day").takeLast(5)
-                        "dateTime", "clock" -> dateAndTime(slot.optLong("dueAtUtcMs"), now)
-                        else -> ""
+                    val toggle = kind == "todo" && slot.optBoolean("canToggle") && slot.optInt("revision") > 0
+                    val trailing = if (toggle) dp(28f) else 0
+                    val timeFits = detailPaint.measureText(time) + dp(16f) + trailing + titlePaint.measureText("课程名") < width
+                    row.setTextViewText(R.id.row_time, time)
+                    row.setViewVisibility(R.id.row_time, if (time.isNotEmpty() && timeFits) View.VISIBLE else View.GONE)
+                    row.setContentDescription(R.id.row_name,
+                        listOf(title, slot.optString("title"), time, location).filter(String::isNotBlank).joinToString("，"))
+                    if (showDetails) {
+                        val detail = location
+                        row.setTextViewText(R.id.row_detail, detail)
+                        row.setViewVisibility(R.id.row_detail,
+                            if (detail.isBlank()) android.view.View.GONE else android.view.View.VISIBLE)
                     }
-                    else -> if (slot.optBoolean("allDay")) {
-                        val day = slot.optString("day")
-                        if (day == format(now, "yyyy-MM-dd")) "全天" else day.takeLast(5) + " 全天"
-                    } else {
-                        dateAndTime(slot.optLong("startsAtUtcMs"), now)
-                    }
+                    val ink = if (style.optBoolean("courseColor", true) && slot.optBoolean("isCourse") && slot.has("accent")) {
+                        val accent = slot.optLong("accent").toInt()
+                        val fill = courseSurface(bg, accent)
+                        row.setInt(R.id.widget_row, "setBackgroundColor", (fill and 0x00ffffff) or (alpha shl 24))
+                        row.setViewPadding(R.id.widget_row, dp(4f), 0, dp(4f), 0)
+                        readableInk(foreground, fill)
+                    } else foreground
+                    row.setTextColor(R.id.row_name,ink)
+                    row.setTextColor(R.id.row_time,ink)
+                    row.setTextColor(R.id.row_check,ink)
+                    if (showDetails) row.setTextColor(R.id.row_detail, ink)
+                    if (!preview) row.setOnClickPendingIntent(R.id.row_name,open(c,id,kind,slot,key))
+                    if (toggle) {
+                        row.setViewVisibility(R.id.row_check,android.view.View.VISIBLE)
+                        val action = Intent(c,CompactStudyWidget::class.java).setAction(CLICK)
+                            .setData(android.net.Uri.parse("studyflow://widget/$id/toggle/$key"))
+                            .putExtra("item",item).putExtra("revision",slot.optInt("revision"))
+                        if (slot.has("occurrenceKey")) action.putExtra("occurrence",slot.optString("occurrenceKey"))
+                        if (!preview) row.setOnClickPendingIntent(R.id.row_check, PendingIntent.getBroadcast(c,id,action,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                    } else row.setViewVisibility(R.id.row_check,android.view.View.GONE)
+                    views.addView(container, row)
                 }
-                val location = slot.optString("location")
-                row.setTextViewTextSize(R.id.row_name, TypedValue.COMPLEX_UNIT_SP, rowSp)
-                row.setTextViewTextSize(R.id.row_time, TypedValue.COMPLEX_UNIT_SP, detailSp)
-                if (showDetails) {
-                    row.setTextViewTextSize(R.id.row_detail, TypedValue.COMPLEX_UNIT_SP, detailSp)
-                }
-                row.setTextViewText(R.id.row_time, time)
-                if (showDetails) {
-                    val detail = location
-                    row.setTextViewText(R.id.row_detail, detail)
-                    row.setViewVisibility(R.id.row_detail,
-                        if (detail.isBlank()) android.view.View.GONE else android.view.View.VISIBLE)
-                }
-                val ink = if (style.optBoolean("courseColor", true) && slot.has("instanceId") && slot.has("accent")) {
-                    val accent = slot.optLong("accent").toInt()
-                    val fill = courseSurface(bg, accent)
-                    row.setInt(R.id.widget_row, "setBackgroundColor", (fill and 0x00ffffff) or (alpha shl 24))
-                    row.setViewPadding(R.id.widget_row, dp(4f), 0, dp(4f), 0)
-                    readableInk(foreground, fill)
-                } else foreground
-                row.setTextColor(R.id.row_name,ink)
-                row.setTextColor(R.id.row_time,ink)
-                row.setTextColor(R.id.row_check,ink)
-                if (showDetails) row.setTextColor(R.id.row_detail, ink)
-                if (!preview) row.setOnClickPendingIntent(R.id.row_name,open(c,id,kind,slot,key))
-                if (kind=="todo" && slot.optBoolean("canToggle") && slot.optInt("revision")>0) {
-                    row.setViewVisibility(R.id.row_check,android.view.View.VISIBLE)
-                    val action = Intent(c,CompactStudyWidget::class.java).setAction(CLICK)
-                        .setData(android.net.Uri.parse("studyflow://widget/$id/toggle/$key"))
-                        .putExtra("item",item).putExtra("revision",slot.optInt("revision"))
-                    if (slot.has("occurrenceKey")) action.putExtra("occurrence",slot.optString("occurrenceKey"))
-                    if (!preview) row.setOnClickPendingIntent(R.id.row_check, PendingIntent.getBroadcast(c,id,action,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-                } else row.setViewVisibility(R.id.row_check,android.view.View.GONE)
-                views.addView(R.id.widget_rows,row)
             }
+            statement()
         }
-        val extra = total - counts.sum()
-        val label = statusLabel.ifEmpty { if (extra > 0) "另有 $extra 项" else "" }
+        val label = when {
+            total == 0 && !hasQuote -> statusLabel.ifEmpty { "暂无事项" }
+            !footer -> ""
+            statusLabel.isNotEmpty() -> statusLabel
+            extra > 0 -> "另有 $extra 项"
+            else -> ""
+        }
         views.setTextViewText(R.id.widget_footer, label)
         views.setViewVisibility(R.id.widget_footer, if (label.isEmpty()) View.GONE else View.VISIBLE)
         return views
@@ -615,157 +713,5 @@ internal object StudyWidget {
                 .put("instanceId",slot?.optString("instanceId")).toString())
         return PendingIntent.getActivity(c,id,launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    }
-}
-
-class StudyWidgetSettings : Activity() {
-    override fun onCreate(saved: Bundle?) {
-        super.onCreate(saved)
-        setResult(RESULT_CANCELED)
-        val requested = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,AppWidgetManager.INVALID_APPWIDGET_ID)
-        val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(24,24,24,24) }
-        setContentView(ScrollView(this).apply { addView(root) })
-        if (requested == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            val ids = StudyWidget.instances(this)
-            if(ids.isEmpty()) root.addView(TextView(this).apply { text="请先从启动器添加学序桌面组件" })
-            ids.forEach { (id,detailed) ->
-                root.addView(Button(this).apply {
-                    text = (if (detailed) "详细 4×4" else "紧凑 4×2") + " · " + id
-                    setOnClickListener { startActivity(Intent(this@StudyWidgetSettings,StudyWidgetSettings::class.java)
-                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id)) }
-                })
-            }
-            return
-        }
-        val entry = StudyWidget.instances(this).firstOrNull { it.first == requested }
-        if (entry == null) {
-            // Android may call an initial configure activity before publishing the
-            // first RemoteViews. The manager still records the widget provider.
-            if (AppWidgetManager.getInstance(this).getAppWidgetInfo(requested) == null) {
-                finish()
-                return
-            }
-        }
-        val style = StudyWidget.style(this, requested)
-        val detailed = entry?.second ?: (
-            AppWidgetManager.getInstance(this).getAppWidgetInfo(requested)
-                ?.provider?.className == DetailedStudyWidget::class.java.name
-        )
-        title = if (detailed) "学序组件 4×4" else "学序组件 4×2"
-        val draft = JSONObject(style.toString())
-        val preview = FrameLayout(this)
-        root.addView(preview)
-        fun dp(value: Float) = (resources.displayMetrics.density * value).roundToInt()
-        fun refreshPreview() {
-            val pair = StudyWidget.preview(this, requested, draft) ?: return
-            val (size, views) = pair
-            val width = minOf(size.width, resources.displayMetrics.widthPixels / resources.displayMetrics.density - 56f)
-            preview.removeAllViews()
-            preview.addView(views.apply(this, preview), FrameLayout.LayoutParams(
-                dp(width), dp(size.height),
-            ))
-        }
-
-        fun slider(label: String, key: String, low: Int, high: Int, default: Int, suffix: String = "") {
-            val value = draft.optInt(key, default).coerceIn(low, high)
-            val caption = TextView(this).apply { text = "$label  $value$suffix" }
-            root.addView(caption)
-            root.addView(SeekBar(this).apply {
-                max = high - low
-                progress = value - low
-                contentDescription = label
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                        val changed = progress + low
-                        caption.text = "$label  $changed$suffix"
-                        draft.put(key, changed)
-                    }
-                    override fun onStartTrackingTouch(bar: SeekBar) {}
-                    override fun onStopTrackingTouch(bar: SeekBar) { refreshPreview() }
-                })
-            })
-        }
-
-        fun toggle(label: String, key: String, default: Boolean) {
-            root.addView(Switch(this).apply {
-                text = label
-                isChecked = draft.optBoolean(key, default)
-                setOnCheckedChangeListener { _, checked ->
-                    draft.put(key, checked)
-                    refreshPreview()
-                }
-            })
-        }
-
-        fun colorField(label: String, key: String): EditText {
-            root.addView(TextView(this).apply { text = label })
-            return EditText(this).apply {
-                setSingleLine()
-                hint = "#RRGGBB"
-                val color = draft.optInt(key)
-                if (color != 0) setText("#%06X".format(color and 0xffffff))
-                root.addView(this)
-            }
-        }
-
-        root.addView(TextView(this).apply { text = "颜色模式" })
-        root.addView(Spinner(this).apply {
-            adapter = ArrayAdapter(this@StudyWidgetSettings, android.R.layout.simple_spinner_dropdown_item,
-                listOf("跟随系统", "浅色", "深色"))
-            setSelection(draft.optInt("theme").coerceIn(0, 2))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-                override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                    draft.put("theme", position)
-                    refreshPreview()
-                }
-            }
-        })
-        slider("背景不透明度", "opacity", 0, 100, 95, "%")
-        slider("字体大小", "fontPercent", 85, 130, 100, "%")
-        slider("背景圆角", "radius", 0, 32, 16, "dp")
-        slider("考试优先条数", "exam", 1, 6, 2)
-        slider("日程优先条数", "schedule", 1, 6, 2)
-        slider("待办优先条数", "todo", 1, 6, 2)
-        toggle("显示考试", "show-exam", true)
-        toggle("显示日程", "show-schedule", true)
-        toggle("显示待办", "show-todo", true)
-        toggle("显示考场", "showExamVenue", true)
-        toggle("自动文字对比", "autoContrast", true)
-        toggle("使用课程颜色", "courseColor", true)
-        val bg = colorField("背景颜色（留空使用主题）", "background")
-        val ink = colorField("文字颜色（留空使用主题）", "ink")
-        fun applyColors(): Boolean {
-            val colors = mutableMapOf<String, Int>()
-            for ((key, field) in listOf("background" to bg, "ink" to ink)) {
-                val text = field.text.toString().trim()
-                if (text.isEmpty()) continue
-                if (!Regex("#[0-9a-fA-F]{6}").matches(text)) {
-                    field.error = "请使用 #RRGGBB"
-                    return false
-                }
-                colors[key] = Color.parseColor(text)
-            }
-            for (key in listOf("background", "ink")) {
-                val value = colors[key]
-                if (value == null) draft.remove(key) else draft.put(key, value)
-            }
-            return true
-        }
-        root.addView(Button(this).apply {
-            text = "预览颜色"
-            setOnClickListener { if (applyColors()) refreshPreview() }
-        })
-        root.addView(Button(this).apply {
-            text = "保存组件"
-            setOnClickListener {
-                if (!applyColors()) return@setOnClickListener
-                StudyWidget.saveStyle(this@StudyWidgetSettings, requested, draft)
-                StudyWidget.update(this@StudyWidgetSettings)
-                setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, requested))
-                finish()
-            }
-        })
-        refreshPreview()
     }
 }

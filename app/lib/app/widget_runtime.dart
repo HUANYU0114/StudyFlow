@@ -6,12 +6,29 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 
+import '../domain/daily_quotes.dart';
+import '../domain/widget_projection.dart';
 import '../data/academic_repository.dart';
 import '../data/local_database.dart';
 import '../data/local_repositories.dart';
 import '../data/widget_data.dart';
 import '../data/widget_ipc.dart';
 import '../integrations/generated/platform_host.g.dart';
+
+/// Android-only metadata. Keep the Windows envelope and IPC schema unchanged.
+Map<String, Object?> mobileWidgetEnvelope(WidgetFeed snapshot, DateTime now) {
+  final payload = widgetEnvelope(snapshot);
+  final feed = payload['feed']! as Map<String, Object?>;
+  feed['schedules'] = [
+    for (final slot in snapshot.schedules)
+      {...slot.toJson(), 'isCourse': slot.isCourse},
+  ];
+  payload['statements'] = widgetStatements(
+    now,
+    empty: snapshot.totalCandidates == 0,
+  );
+  return payload;
+}
 
 const mobileWidgetChannel = MethodChannel('app.studyflow.mobile/widget');
 const desktopWidgetChannel = MethodChannel('app.studyflow.desktop/widget');
@@ -158,7 +175,7 @@ class WidgetRuntime {
       done.add(action.id);
     }
     final snapshot = await data.snapshot(now);
-    final payload = widgetEnvelope(snapshot);
+    final payload = mobileWidgetEnvelope(snapshot, now);
     await mobileWidgetChannel.invokeMethod<void>(
       'publish',
       jsonEncode(payload),
