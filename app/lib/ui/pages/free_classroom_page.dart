@@ -3,12 +3,15 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/free_classroom.dart';
+import 'classroom_filter_page.dart';
 
 // Lives with the home shell. No database, sync job or persistent storage.
 class ClassroomSession {
   final entries =
       <String, ({RoomSnapshot snapshot, Map<String, int> counts})>{};
   String campus = '';
+  ClassroomFilter filter = const ClassroomFilter();
+  final areas = <String, Set<String>>{};
 }
 
 class FreeClassroomPage extends StatefulWidget {
@@ -46,7 +49,7 @@ class _Page extends State<FreeClassroomPage> {
   }
 
   DateTime date = DateTime.now();
-  int first = 1, last = 13, minimum = 1, generation = 0;
+  int generation = 0;
   RoomSnapshot? result;
   RoomStatus state = RoomStatus.login;
   bool get loading => state == RoomStatus.loading;
@@ -174,45 +177,46 @@ class _Page extends State<FreeClassroomPage> {
     }
   }
 
-  Widget number(
-    String title,
-    int value,
-    int low,
-    int high,
-    void Function(int) change,
-  ) {
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.labelMedium),
-          DropdownButton<int>(
-            isExpanded: true,
-            value: value,
-            items: [
-              for (var i = low; i <= high; i++)
-                DropdownMenuItem(value: i, child: Text('$i 节')),
-            ],
-            onChanged: (v) => setState(() {
-              change(v!);
-              minimum = minimum.clamp(1, last - first + 1);
-            }),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final snapshot = result;
+    final available = {
+      for (final row in snapshot?.rows ?? const <RoomRow>[])
+        if (row.campus == campus) roomArea(row.name),
+    };
+    final areas = (session.areas[campus] ?? <String>{}).intersection(available);
+    final filter = session.filter;
     final rooms =
         snapshot
-            ?.filter(first, last, minimum)
-            .where((row) => row.campus == campus)
+            ?.filter(filter.first, filter.last, filter.minimum)
+            .where(
+              (row) =>
+                  row.campus == campus &&
+                  (areas.isEmpty || areas.contains(roomArea(row.name))),
+            )
             .toList(growable: false) ??
         [];
+    Future<void> configure() async {
+      final selection = await Navigator.push<(ClassroomFilter, Set<String>)>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ClassroomFilterPage(
+            initial: filter,
+            areas: available,
+            selected: areas,
+            campus: campus,
+            snapshot: snapshot,
+          ),
+        ),
+      );
+      if (selection == null || !mounted) return;
+      setState(() {
+        session.filter = selection.$1;
+        if (campus.isNotEmpty) session.areas[campus] = selection.$2;
+      });
+    }
+
     final missing =
         snapshot != null &&
         campus.isNotEmpty &&
@@ -239,7 +243,6 @@ class _Page extends State<FreeClassroomPage> {
               itemBuilder: (context, index) {
                 if (index > 0) {
                   return roomCard(
-                    rooms[index - 1].campus,
                     rooms[index - 1].name,
                     rooms[index - 1].periods,
                   );
@@ -264,28 +267,37 @@ class _Page extends State<FreeClassroomPage> {
                             }),
                     ),
                     const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: loading ? null : pickDate,
-                      icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                      label: Text(scope.date),
-                    ),
-                    const SizedBox(height: 12),
                     Row(
                       children: [
-                        number('起始', first, 1, last, (v) => first = v),
-                        const SizedBox(width: 12),
-                        number('截止', last, first, 13, (v) => last = v),
-                        const SizedBox(width: 12),
-                        number(
-                          '至少连续',
-                          minimum,
-                          1,
-                          last - first + 1,
-                          (v) => minimum = v,
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: loading ? null : pickDate,
+                            icon: const Icon(
+                              Icons.calendar_today_outlined,
+                              size: 18,
+                            ),
+                            label: Text(scope.date),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: loading ? null : configure,
+                          icon: const Icon(Icons.tune_rounded, size: 18),
+                          label: const Text('筛选'),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        [
+                          if (areas.isNotEmpty) areas.join('、') else '全部区域',
+                          '第${filter.first}–${filter.last}节',
+                          '连续至少 ${filter.minimum} 节',
+                        ].join(' · '),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
                     DecoratedBox(
                       decoration: BoxDecoration(
                         color: theme.colorScheme.secondaryContainer,
@@ -373,7 +385,7 @@ class _Page extends State<FreeClassroomPage> {
                       else if (snapshot.status == RoomStatus.empty)
                         Text(snapshot.status.label)
                       else if (rooms.isEmpty)
-                        const Text('已读取总览，当前节次条件下没有匹配教室。')
+                        const Text('当前区域和节次没有匹配教室，请调整筛选条件。')
                       else
                         Text(
                           '${rooms.length} 间 · 按最长连续空闲排序',
@@ -391,7 +403,7 @@ class _Page extends State<FreeClassroomPage> {
     );
   }
 
-  Widget roomCard(String roomCampus, String name, List<Period> spans) {
+  Widget roomCard(String name, List<Period> spans) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Card(
@@ -400,14 +412,7 @@ class _Page extends State<FreeClassroomPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(name, style: theme.textTheme.titleMedium),
-                Text(roomCampus, style: theme.textTheme.bodySmall),
-              ],
-            ),
+            Text(name, style: theme.textTheme.titleMedium),
             const SizedBox(height: 6),
             Text(
               spans
@@ -432,20 +437,12 @@ class _Page extends State<FreeClassroomPage> {
                           return Container(
                             margin: const EdgeInsets.symmetric(horizontal: 1),
                             alignment: Alignment.center,
-                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            height: 7,
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(5),
+                              borderRadius: BorderRadius.circular(3),
                               color: active
                                   ? colors.primary
                                   : colors.surfaceContainerHighest,
-                            ),
-                            child: Text(
-                              '$i',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: active
-                                    ? colors.onPrimary
-                                    : colors.onSurfaceVariant,
-                              ),
                             ),
                           );
                         },

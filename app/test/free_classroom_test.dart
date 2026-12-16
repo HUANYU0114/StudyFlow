@@ -233,6 +233,59 @@ void main() {
       expect(queries, 1);
     },
   );
+  testWidgets('area selection is local, per campus and resettable', (
+    tester,
+  ) async {
+    const channel = MethodChannel('app.studyflow.mobile/education');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var queries = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      queries++;
+      final today = DateTime.now().toIso8601String().substring(0, 10);
+      return jsonEncode({
+        'status': 'batch',
+        'parts': [
+          for (final c in ['友谊校区', '长安校区'])
+            {
+              ...base,
+              'date': today,
+              'generation': 1,
+              'campus': c,
+              'rows': [
+                for (final area in ['教西', '教东'])
+                  {'name': area + 'C1-204', 'mask': '1111111111111'},
+              ],
+            },
+        ],
+      });
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final session = ClassroomSession();
+    await tester.pumpWidget(
+      MaterialApp(home: FreeClassroomPage(session: session)),
+    );
+    Future<void> tap(String text) async {
+      await tester.tap(find.text(text).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+    }
+
+    await tap('查询空闲教室');
+    await tap('筛选');
+    await tap('教西');
+    await tap('查看 1 间教室');
+    expect(find.text('教西C1-204'), findsOneWidget);
+    expect(find.text('教东C1-204'), findsNothing);
+    await tap('长安校区');
+    expect(find.text('教东C1-204'), findsOneWidget);
+    await tap('友谊校区');
+    expect(find.text('教东C1-204'), findsNothing);
+    await tap('筛选');
+    await tap('重置');
+    await tap('查看 2 间教室');
+    expect(find.text('教东C1-204'), findsOneWidget);
+    expect(queries, 1);
+  });
   testWidgets('single campus does not display stale data for another campus', (
     tester,
   ) async {
