@@ -28,12 +28,14 @@ class ReminderRules {
     this.resumeClass = true,
     this.courseMilestoneMinute = 19 * 60,
     this.receiveRemote = true,
+    List<int> scheduleEndOffsets = const [],
     List<int>? changedCourseOffsets,
     Set<NoticeKind> mutedNotices = const {},
     Set<NoticeKind> mutedRemoteNotices = const {},
     Set<CourseChangeNotice> mutedCourseChanges = const {},
     Map<ReminderKind, List<int>> offsets = const {},
-  }) : changedCourseOffsets = changedCourseOffsets == null
+  }) : scheduleEndOffsets = _validatedOffsets(scheduleEndOffsets),
+       changedCourseOffsets = changedCourseOffsets == null
            ? null
            : _validatedOffsets(changedCourseOffsets),
        mutedNotices = Set.unmodifiable(mutedNotices),
@@ -51,6 +53,7 @@ class ReminderRules {
 
   final bool enabled;
   final bool courseEnd;
+  final List<int> scheduleEndOffsets;
   final bool firstClass;
   final bool resumeClass;
   final int courseMilestoneMinute;
@@ -75,6 +78,7 @@ class ReminderRules {
   ReminderRules copyWith({
     bool? enabled,
     bool? courseEnd,
+    List<int>? scheduleEndOffsets,
     bool? firstClass,
     bool? resumeClass,
     int? courseMilestoneMinute,
@@ -87,6 +91,7 @@ class ReminderRules {
   }) => ReminderRules(
     enabled: enabled ?? this.enabled,
     courseEnd: courseEnd ?? this.courseEnd,
+    scheduleEndOffsets: scheduleEndOffsets ?? this.scheduleEndOffsets,
     firstClass: firstClass ?? this.firstClass,
     resumeClass: resumeClass ?? this.resumeClass,
     courseMilestoneMinute: courseMilestoneMinute ?? this.courseMilestoneMinute,
@@ -117,6 +122,7 @@ class ReminderRules {
   Map<String, Object?> toJson() => {
     'enabled': enabled,
     'courseEnd': courseEnd,
+    if (scheduleEndOffsets.isNotEmpty) 'scheduleEndOffsets': scheduleEndOffsets,
     'firstClass': firstClass,
     'resumeClass': resumeClass,
     'courseMilestoneMinute': courseMilestoneMinute,
@@ -137,6 +143,10 @@ class ReminderRules {
     return ReminderRules(
       enabled: json['enabled'] == true,
       courseEnd: json['courseEnd'] == true,
+      scheduleEndOffsets: switch (json['scheduleEndOffsets']) {
+        final List values => values.whereType<int>().take(8).toList(),
+        _ => const [],
+      },
       firstClass: json['firstClass'] != false,
       resumeClass: json['resumeClass'] != false,
       courseMilestoneMinute:
@@ -187,6 +197,9 @@ class ReminderEntry {
     required this.day,
     this.instance,
     this.milestone,
+    this.location,
+    this.ends = false,
+    this.dateOnly = false,
   });
 
   final String id;
@@ -198,8 +211,13 @@ class ReminderEntry {
   final String day;
   final String? instance;
   final String? milestone;
+  final String? location;
+  final bool ends;
+  final bool dateOnly;
 
-  Map<String, Object?> toJson() => {
+  // Keep the 10001 delivery token stable across metadata upgrades. A room
+  // change refreshes the pending payload without replaying a sent alert.
+  Map<String, Object?> _identity() => {
     'id': id,
     'kind': kind.name,
     'at': at.millisecondsSinceEpoch,
@@ -209,9 +227,19 @@ class ReminderEntry {
     'day': day,
     if (instance != null) 'instanceId': instance,
     if (milestone != null) 'milestone': milestone,
+    if (ends) 'ends': true,
+  };
+
+  Map<String, Object?> toJson() => {
+    ..._identity(),
+    if (location != null) 'location': location,
+    if (dateOnly) 'dateOnly': true,
   };
 
   String get token =>
+      sha256.convert(utf8.encode(jsonEncode(_identity()))).toString();
+
+  String get registration =>
       sha256.convert(utf8.encode(jsonEncode(toJson()))).toString();
 }
 
@@ -252,7 +280,7 @@ class ReminderPlanner {
           (kind == ReminderKind.todo
               ? DateTime(day.year, day.month, day.day, 23, 59)
               : null);
-      if (start == null || !start.isAfter(earliest)) continue;
+      if (start == null) continue;
       final offsets = rules.resolve(
         kind,
         local?.item,
@@ -268,8 +296,24 @@ class ReminderPlanner {
                         null),
       );
       final item = local?.item.id ?? entry.lesson?.courseId ?? entry.key;
-      for (final offset in offsets) {
-        final at = start.subtract(Duration(minutes: offset));
+      final end = entry.end;
+      final triggers = [
+        if (start.isAfter(earliest))
+          for (final offset in offsets)
+            (event: start, offset: offset, ends: false),
+        if (kind == ReminderKind.schedule &&
+            offsets.isNotEmpty &&
+            !entry.allDay &&
+            end != null &&
+            end.isAfter(start) &&
+            end.isAfter(earliest))
+          for (final offset in rules.scheduleEndOffsets)
+            if (end.difference(start) > Duration(minutes: offset))
+              (event: end, offset: offset, ends: true),
+      ];
+      for (final trigger in triggers) {
+        final offset = trigger.offset;
+        final at = trigger.event.subtract(Duration(minutes: offset));
         if (at.isBefore(earliest) || at.isAfter(until)) continue;
         final key = sha256
             .convert(
@@ -282,6 +326,7 @@ class ReminderPlanner {
                       : local.completionKey ??
                             (local.item.repeat == null ? null : civilKey(day)),
                   offset,
+                  if (trigger.ends) 'end',
                 ]),
               ),
             )
@@ -291,7 +336,11 @@ class ReminderPlanner {
           id: key,
           kind: kind,
           at: at,
-          event: start,
+          event: trigger.event,
+          ends: trigger.ends,
+          dateOnly: entry.start == null,
+          location:
+              local?.item.displayLocation ?? entry.lesson?.displayLocation,
           title: entry.title,
           item: item,
           day: civilKey(day),
@@ -373,7 +422,7 @@ class ReminderScheduler {
       for (final entry in plan)
         if (now == null ||
             !entry.at.isBefore(now) ||
-            (recoverRecent || registered[entry.id] == entry.token) &&
+            (recoverRecent || registered[entry.id] == entry.registration) &&
                 now.isBefore(entry.at.add(lateWindow)) &&
                 now.isBefore(entry.event.add(elapsedEventWindow)))
           entry.id: entry,
@@ -382,7 +431,7 @@ class ReminderScheduler {
         .where((id) => !desired.containsKey(id))
         .toList();
     final upsert = desired.values
-        .where((entry) => registered[entry.id] != entry.token)
+        .where((entry) => registered[entry.id] != entry.registration)
         .toList();
     if (cancel.isNotEmpty || upsert.isNotEmpty) {
       await transport.reconcile(cancel: cancel, upsert: upsert);

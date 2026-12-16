@@ -596,6 +596,21 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
                         ),
                       ),
               ),
+            ListTile(
+              title: const Text('日程结束提醒'),
+              subtitle: Text(
+                '${_offsetLabel(rules.scheduleEndOffsets)} · 仅对有起止时间的日程生效，关闭事项提醒后不再发送',
+              ),
+              onTap: _busy
+                  ? null
+                  : () => _editOffsets(
+                      '日程结束提醒',
+                      rules.scheduleEndOffsets,
+                      (values) => _saveRules(
+                        rules.copyWith(scheduleEndOffsets: values),
+                      ),
+                    ),
+            ),
             SwitchListTile(
               title: const Text('最后一节课结束后提醒'),
               value: rules.courseEnd,
@@ -813,11 +828,16 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
     open(selected.toJson());
   }
 
-  String _offsetLabel(List<int> values) =>
-      values.isEmpty ? '关闭' : '提前${values.map(_durationLabel).join('、')}';
+  String _offsetLabel(List<int> values) => values.isEmpty
+      ? '关闭'
+      : values
+            .map(
+              (minutes) => minutes == 0 ? '到点' : '提前${_durationLabel(minutes)}',
+            )
+            .join('、');
 
   String _durationLabel(int minutes) {
-    if (minutes == 0) return '0分钟';
+    if (minutes == 0) return '到点';
     final days = minutes ~/ 1440;
     final hours = minutes ~/ 60 % 24;
     final remainder = minutes % 60;

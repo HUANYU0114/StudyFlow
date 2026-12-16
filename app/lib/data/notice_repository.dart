@@ -83,6 +83,32 @@ class NoticeRepository {
 
   static const _receivedKey = 'remote-business-notices';
   static const _deliveryOriginsKey = 'remote-notice-delivery';
+  static const _receiptKey = 'scheduled-notice-receipts';
+
+  /// The system already delivered these notifications. Store the delivery
+  /// filter and the visible history atomically. New receipt categories stay on
+  /// this device. Only Android's existing todo and course milestones may sync.
+  Future<void> recordReminders(
+    Iterable<BusinessNotice> receipts,
+    DateTime now, {
+    Set<String> shared = const {},
+  }) => database.transaction(() async {
+    final settings = DeviceNoticeSettings(database);
+    final flags = await settings.read(_receiptKey);
+    final before = (await list(now)).map((e) => e.id).toSet();
+    for (final receipt in receipts) {
+      flags.putIfAbsent(
+        receipt.id,
+        () => !shared.contains(receipt.id) && !before.contains(receipt.id),
+      );
+    }
+    // A synchronized receipt with this legacy id may already exist. Keep
+    // its read state and original title unchanged.
+    await merge(receipts.where((receipt) => !before.contains(receipt.id)), now);
+    final retained = (await list(now)).map((e) => e.id).toSet();
+    flags.removeWhere((id, _) => !retained.contains(id));
+    await settings.write(_receiptKey, flags);
+  });
 
   Future<List<BusinessNotice>> listForDelivery(
     DateTime now,
@@ -91,7 +117,9 @@ class NoticeRepository {
     final settings = DeviceNoticeSettings(database);
     final origins = await settings.read(_deliveryOriginsKey);
     final received = await settings.read(_receivedKey);
+    final receipts = await settings.read(_receiptKey);
     return (await list(now)).where((entry) {
+      if (receipts.containsKey(entry.id)) return false;
       final remote =
           origins.containsKey(entry.id) || received.containsKey(entry.id);
       return rules.permitsNotice(entry.kind, remote: remote) &&
@@ -101,10 +129,17 @@ class NoticeRepository {
   });
 
   Future<List<BusinessNotice>> listShared(DateTime now) async {
-    final local = await DeviceNoticeSettings(database).read(_receivedKey);
-    return (await list(
-      now,
-    )).where((entry) => !local.containsKey(entry.id)).toList();
+    return database.transaction(() async {
+      final settings = DeviceNoticeSettings(database);
+      final local = await settings.read(_receivedKey);
+      final receipts = await settings.read(_receiptKey);
+      return (await list(now))
+          .where(
+            (entry) =>
+                !local.containsKey(entry.id) && receipts[entry.id] != true,
+          )
+          .toList();
+    });
   }
 
   Future<void> mergeReceived(Iterable<BusinessNotice> input, DateTime now) =>

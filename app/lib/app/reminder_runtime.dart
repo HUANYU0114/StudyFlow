@@ -9,6 +9,7 @@ import '../data/local_repositories.dart';
 import '../data/notice_repository.dart';
 import '../data/grade_notice_presentation.dart';
 import '../domain/business_notice.dart';
+import '../domain/reminder_message.dart';
 import '../domain/reminders.dart';
 
 class AndroidReminderRuntime implements ReminderTransport {
@@ -83,7 +84,7 @@ class AndroidReminderRuntime implements ReminderTransport {
           lateWindow: _lateWindow,
           elapsedEventWindow: _lateWindow,
         );
-        await _reconcileNotices(rules);
+        await _reconcileNotices(rules, plan);
       } finally {
         await _channel.invokeMethod<void>('maintenance');
       }
@@ -95,48 +96,45 @@ class AndroidReminderRuntime implements ReminderTransport {
     return next;
   }
 
-  Future<void> _reconcileNotices(ReminderRules rules) async {
+  Future<void> _reconcileNotices(ReminderRules rules, List<ReminderEntry> plan) async {
     final now = DateTime.now();
     final repository = NoticeRepository(database);
     final raw = await _channel.invokeMethod<String>('takeReceipts') ?? '{}';
     final receipts = (jsonDecode(raw) as Map).cast<String, Object?>();
     final confirmed = <String, String>{};
     final recorded = <BusinessNotice>[];
+    final shared = <String>{};
     for (final MapEntry(key: key, value: value) in receipts.entries) {
-      if (value is! Map ||
-          value['title'] is! String ||
-          value['deliveredAt'] is! int) {
-        continue;
+      if (value is! Map) continue;
+      final message = ReminderMessage.fromReceipt(value);
+      if (message == null) continue;
+      final entry = message.receipt;
+      if (entry.kind == NoticeKind.todo || message.entry.milestone != null) {
+        shared.add(entry.id);
       }
-      final title = value['title'] as String;
-      final kind = value['kind'] == 'todo'
-          ? NoticeKind.todo
-          : NoticeKind.course;
-      final entry = BusinessNotice.event(
-        kind: kind,
-        type: 'scheduled',
-        identity: value['itemId'] ?? key,
-        change: [value['day'], value['at']],
-        title: title.length <= 160 ? title : kind.label,
-        now: DateTime.fromMillisecondsSinceEpoch(value['deliveredAt'] as int),
-        day: value['day'] as String?,
-        item: value['itemId'] as String?,
-      );
       recorded.add(entry);
       confirmed[key] = entry.id;
     }
     if (recorded.isNotEmpty) {
-      await repository.merge(recorded, now);
+      await repository.recordReminders(recorded, now, shared: shared);
       await _channel.invokeMethod<void>('ackReceipts', confirmed);
     }
     if (!rules.enabled) return;
     final recent = now
         .subtract(const Duration(hours: 24))
         .millisecondsSinceEpoch;
+    // A synchronized receipt can arrive before this device's own alarm.
+    // Let that alarm own the notification, not the business-change channel.
+    final scheduled = {
+      for (final entry in plan)
+        if ((entry.kind == ReminderKind.todo || entry.milestone != null) &&
+            !entry.at.isAfter(now) && now.difference(entry.at) < _lateWindow)
+          ReminderMessage(entry, now).receipt.id,
+    };
     final pending = (await repository.listForDelivery(
       now,
       rules,
-    )).where((entry) => entry.observedAt >= recent).toList();
+    )).where((entry) => entry.observedAt >= recent && !scheduled.contains(entry.id)).toList();
     final remaining =
         (await _channel.invokeListMethod<String>('pendingBusinessIds', [
                   for (final entry in pending) entry.id,
@@ -203,7 +201,11 @@ class AndroidReminderRuntime implements ReminderTransport {
         'cancel': cancel.skip(index).take(250).toList(),
         'upsert': [
           for (final entry in upsert.skip(index).take(250))
-            jsonEncode({...entry.toJson(), 'token': entry.token}),
+            jsonEncode({
+              ...entry.toJson(),
+              'token': entry.token,
+              'registration': entry.registration,
+            }),
         ],
       });
       totalFailures += failures ?? 1;

@@ -247,9 +247,12 @@ internal object ReminderHost {
     // A stored token describes intent, not proof of a live AlarmManager record.
     private fun currentRegistrations(context: Context): JSONObject {
         val entries = registered(context)
+        // Return the content fingerprint to the planner, never rewrite the
+        // persisted delivery token used by the receiver and the history.
         for (id in entries.keys()) {
             val item = entries.optJSONObject(id) ?: continue
-            if (item.optBoolean("retry")) item.put("token", "")
+            item.put("token", if (item.optBoolean("retry")) ""
+                else item.optString("registration", item.optString("token")))
         }
         return entries
     }
@@ -320,7 +323,12 @@ internal object ReminderHost {
                 entries.remove(id)
             }
             if (history.has(token) || previous?.optString("token") == token &&
-                previous.optBoolean("delivered")) continue
+                previous.optBoolean("delivered")) {
+                if (previous?.optString("token") == token) {
+                    previous.put("registration", item.optString("registration", token))
+                }
+                continue
+            }
             entries.put(id, item.put("retry", true))
             pending.add(item)
         }
@@ -516,21 +524,29 @@ internal object ReminderHost {
                     .put("instanceId",item.optString("instanceId"))
                 val kind = item.optString("kind")
                 val milestone = item.optString("milestone")
-                val body = milestone.ifEmpty {
-                    if (now < starts) "事项即将开始或截止" else "事项已到开始或截止时间"
-                }
-                val submitted = enabled(context) && post(context, id, kind, item.optString("title"), body, event)
+                val text = ReminderText.format(kind, item.optString("title"), item.optLong("at"),
+                    starts, now, item.optString("location"), milestone, item.optBoolean("ends"),
+                    item.optBoolean("dateOnly"), recovery)
+                val submitted = enabled(context) && post(context, id, kind, text.title, text.body, event)
                 if (!recovery) alarmOutcome(context, if (submitted) "submitted" else "blocked")
                 if (submitted) {
                     item.put("delivered", true)
-                    val receipt = if (kind == "todo" || milestone.isNotEmpty()) item else null
+                    val receipt = JSONObject(item.toString()).apply {
+                        remove("location")
+                        if (milestone.isNotEmpty()) put("milestone", milestone.substringBefore(" · "))
+                        put("recovery", recovery)
+                    }
                     saveDelivery(context, delivered(context), token, entries, receipt)
                     if (recovery) {
                         prefs(context).edit().putLong("lastRecovery", now).apply()
                     } else {
                         scheduleCheck(context)
                     }
-                    if (receipt != null) enqueue(context)
+                    // New local-only receipts can wait for the next launch.
+                    // Do not start a headless engine just to write history.
+                    if (kind == "todo" || milestone.isNotEmpty() || SyncJobHost.reminderUi != null) {
+                        enqueue(context)
+                    }
                 } else {
                     // A temporary permission/channel denial is not a delivery.
                     prefs(context).edit().remove("lastAudit").apply()
@@ -591,6 +607,7 @@ internal object ReminderHost {
         return try {
             manager(context).notify(id,7001,builder.setSmallIcon(android.R.drawable.ic_popup_reminder)
                 .setContentTitle(title).setContentText(body).setContentIntent(launch).setAutoCancel(true)
+                .setStyle(Notification.BigTextStyle().bigText(body))
                 .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).build())
             postOutcome(context, kind, "submitted")
         } catch (_: RuntimeException) {

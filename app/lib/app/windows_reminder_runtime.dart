@@ -8,6 +8,7 @@ import '../data/local_database.dart';
 import '../data/grade_notice_presentation.dart';
 import '../data/local_repositories.dart';
 import '../data/notice_repository.dart';
+import '../domain/reminder_message.dart';
 import '../domain/reminders.dart';
 import 'reminder_runtime.dart';
 
@@ -21,6 +22,7 @@ class WindowsReminderRuntime {
   DeviceNoticeSettings get _settings => DeviceNoticeSettings(database);
   final _subscriptions = <StreamSubscription<Object?>>[];
   final _attempts = <String, int>{};
+  final _pendingShown = <String, ReminderMessage>{};
   Timer? _timer;
   Future<void> _tail = Future.value();
   bool _closed = false;
@@ -54,7 +56,10 @@ class WindowsReminderRuntime {
 
   Future<void> save(ReminderRules rules) async {
     await _settings.write(_rules, rules.toJson());
-    if (!rules.enabled) await _channel.invokeMethod<void>('reset');
+    if (!rules.enabled) {
+      _pendingShown.clear();
+      await _channel.invokeMethod<void>('reset');
+    }
     kick();
   }
 
@@ -84,6 +89,7 @@ class WindowsReminderRuntime {
 
   void dispose() {
     _closed = true;
+    _pendingShown.clear();
     _timer?.cancel();
     _channel.setMethodCallHandler(null);
     for (final subscription in _subscriptions) {
@@ -98,6 +104,10 @@ class WindowsReminderRuntime {
     entries.removeWhere((_, value) => value is! int || value < old);
     entries[key] = now.millisecondsSinceEpoch;
     await _settings.write(_history, entries);
+    final message = _pendingShown.remove(key);
+    if (message != null) {
+      await NoticeRepository(database).recordReminders([message.receipt], now);
+    }
   });
 
   Future<void> update() {
@@ -117,6 +127,7 @@ class WindowsReminderRuntime {
       final stamp = now.millisecondsSinceEpoch;
       final history = await _settings.read(_history);
       _attempts.removeWhere((_, last) => stamp - last > 120000 || stamp < last);
+      _pendingShown.removeWhere((key, _) => !_attempts.containsKey(key));
       final plan = await buildReminderPlan(
         database,
         rules,
@@ -129,18 +140,31 @@ class WindowsReminderRuntime {
       final recent = now
           .subtract(const Duration(hours: 1))
           .millisecondsSinceEpoch;
+      // A zero-minute reminder is never in the future once due. Accept it
+      // within the same short Windows lookback as other delayed reminders.
+      final scheduled = {
+        for (final entry in plan)
+          if (!entry.at.isAfter(now) && now.difference(entry.at).inMinutes < 2)
+            entry.token: ReminderMessage(entry, now),
+      };
+      final receiptIds = scheduled.values.map((e) => e.receipt.id).toSet();
       final notifications =
           <({String id, String title, Map<String, Object?> target})>[
+            for (final MapEntry(key: key, value: message) in scheduled.entries)
+              (id: key, title: message.live, target: {
+                'kind': message.entry.kind.name,
+                'day': message.entry.day,
+                'itemId': message.entry.item,
+                if (message.entry.instance != null) 'instanceId': message.entry.instance,
+              }),
             for (final notice in records.reversed)
-              if (notice.observedAt >= recent)
+              if (notice.observedAt >= recent &&
+                  !receiptIds.contains(notice.id))
                 (
                   id: notice.id,
                   title: titles[notice.id] ?? notice.title,
                   target: {'noticeId': notice.id},
                 ),
-            for (final entry in plan)
-              if (!entry.at.isAfter(now) && entry.event.isAfter(now))
-                (id: entry.token, title: entry.title, target: entry.toJson()),
           ];
       final due = notifications
           .where((entry) => !history.containsKey(entry.id))
@@ -149,12 +173,19 @@ class WindowsReminderRuntime {
           .where((entry) => !_attempts.containsKey(entry.id))
           .firstOrNull;
       if (selected != null) {
+        if (scheduled[selected.id] case final message?) {
+          _pendingShown[selected.id] = message;
+        }
         final accepted = await _channel.invokeMethod<bool>('post', {
           'id': selected.id,
           'title': selected.title,
           'target': selected.target,
         });
-        if (accepted == true) _attempts[selected.id] = stamp;
+        if (accepted == true) {
+          _attempts[selected.id] = stamp;
+        } else {
+          _pendingShown.remove(selected.id);
+        }
         next = const Duration(seconds: 45);
       } else if (due.isNotEmpty) {
         next = const Duration(minutes: 2);
