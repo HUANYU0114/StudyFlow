@@ -49,17 +49,22 @@ internal object ReminderText {
         val time = if (sameDay) clock else "$date $clock"
         val delta = instant - now
         val late = recovery || now - at >= MINUTE
-        val body = when {
-            dateOnly -> "$date$action"
-            delta <= -MINUTE || (late && delta < 0) -> "已于 $time $action"
-            delta <= 0 -> "现在$action（$time）"
-            delta < MINUTE -> "不到 1 分钟后$action（$time）"
-            delta <= 60 * MINUTE -> "${(delta + MINUTE - 1) / MINUTE} 分钟后$action（$time）"
-            else -> "将于 $time $action"
+        val verb = if (kind == "course" && action == "开始") "上课" else action
+        val minutes = (delta + MINUTE - 1) / MINUTE
+        val lead = when {
+            dateOnly -> verb
+            delta <= -MINUTE || (late && delta < 0) -> "已$verb"
+            delta <= 0 -> "现在$verb"
+            delta < MINUTE -> "不到 1 分钟后$verb"
+            minutes < 60 -> "$minutes 分钟后$verb"
+            minutes % 1440L == 0L -> "${minutes / 1440} 天后$verb"
+            minutes % 60L == 0L -> "${minutes / 60} 小时后$verb"
+            else -> "${minutes / 60} 小时 ${minutes % 60} 分钟后$verb"
         }
+        val whenText = if (dateOnly) date else time
         return Message(
-            if (name.isEmpty()) label else "$label · $name",
-            (if (late) "补发 · " else "") + body + (if (room.isEmpty()) "" else " · $room"),
+            "$lead · ${name.ifEmpty { label }}",
+            whenText + (if (room.isEmpty()) "" else " · $room") + (if (late) " · 补发" else ""),
         )
     }
 }

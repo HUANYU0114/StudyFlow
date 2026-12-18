@@ -8,8 +8,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("StudyFlow Setup")]
 [assembly: AssemblyProduct("StudyFlow")]
-[assembly: AssemblyVersion("0.10.0.10001")]
-[assembly: AssemblyFileVersion("0.10.0.10001")]
+[assembly: AssemblyVersion("0.11.0.11001")]
+[assembly: AssemblyFileVersion("0.11.0.11001")]
 
 internal static class Setup
 {
@@ -22,7 +22,7 @@ internal static class Setup
         string programs = Path.Combine(local, "Programs");
         string target = Path.Combine(programs, "StudyFlow");
         if (!quiet && MessageBox.Show(
-            "安装或升级学序 0.10.0？已有学业数据会保留，旧程序目录会留作回退。",
+            "安装或升级学序 0.11.0？已有学业数据会保留，旧程序目录会留作回退。",
             "学序安装", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
             return 0;
 

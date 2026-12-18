@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyflow/domain/free_classroom.dart';
 import 'package:studyflow/ui/pages/free_classroom_page.dart';
+import 'package:studyflow/ui/pages/classroom_filter_page.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -175,7 +176,7 @@ void main() {
     expect(find.textContaining('教室服务 HTTP 412'), findsOneWidget);
     expect(find.text('重新查询'), findsOneWidget);
     expect(find.textContaining('请等待服务恢复'), findsOneWidget);
-    expect(find.textContaining('独立的服务认证'), findsOneWidget);
+    expect(find.textContaining('独立的服务认证'), findsNothing);
     expect(find.textContaining('认证已失效'), findsNothing);
   });
   testWidgets(
@@ -233,6 +234,24 @@ void main() {
       expect(queries, 1);
     },
   );
+  test(
+    'official building prefixes share one area without merging other buildings',
+    () {
+      for (final side in ['东', '西']) {
+        for (final wing in ['A', 'B', 'C', 'D']) {
+          final expected = '教学$side楼$wing座';
+          expect(roomArea('长安校区 · 教学$side楼$wing-101'), expected);
+          expect(roomArea('教$side${wing}1-303'), expected);
+          expect(roomArea('教$side${wing}2-106'), expected);
+          expect(roomArea('$expected-104'), expected);
+        }
+      }
+      expect(roomArea('教学东楼A110（报告厅）'), '教学东楼A座');
+      expect(roomArea('教东A106操作间MS'), '教学东楼A座');
+      expect(roomArea('东馆A101'), '东馆');
+      expect(roomArea('分析测试中心117'), '分析测试中心');
+    },
+  );
   testWidgets('area selection is local, per campus and resettable', (
     tester,
   ) async {
@@ -252,8 +271,8 @@ void main() {
               'generation': 1,
               'campus': c,
               'rows': [
-                for (final area in ['教西', '教东'])
-                  {'name': '${area}C1-204', 'mask': '1111111111111'},
+                for (final name in ['教西C1-204', '教东C1-204', '教学东楼A110（报告厅）'])
+                  {'name': name, 'mask': '1111111111111'},
               ],
             },
         ],
@@ -271,18 +290,43 @@ void main() {
     }
 
     await tap('查询空闲教室');
-    await tap('筛选');
-    await tap('教西');
-    await tap('查看 1 间教室');
+    Future<void> choose(String label) async {
+      await tester.tap(find.byTooltip('选择教学楼'));
+      await tester.pumpAndSettle();
+      final item = label == '多选教学楼'
+          ? find.widgetWithText(PopupMenuItem<String>, label)
+          : find.widgetWithText(CheckedPopupMenuItem<String>, label);
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+
+    await choose('教学东楼A座');
+    expect(find.text('教学东楼A110（报告厅）'), findsOneWidget);
+    expect(find.text('教东C1-204'), findsNothing);
+    await choose('教学东楼C座');
+    expect(find.text('教学东楼A110（报告厅）'), findsNothing);
+    expect(find.text('教东C1-204'), findsOneWidget);
+    expect(find.text('教西C1-204'), findsNothing);
+    await choose('教学西楼C座');
     expect(find.text('教西C1-204'), findsOneWidget);
     expect(find.text('教东C1-204'), findsNothing);
     await tap('长安校区');
     expect(find.text('教东C1-204'), findsOneWidget);
     await tap('友谊校区');
     expect(find.text('教东C1-204'), findsNothing);
-    await tap('筛选');
+    await choose('多选教学楼');
+    await tap('教学东楼C座');
+    await tap('完成');
+    expect(find.text('教东C1-204'), findsOneWidget);
+    expect(find.text('教西C1-204'), findsOneWidget);
+    expect(find.text('教学东楼A110（报告厅）'), findsNothing);
+    await tap('第1–13节 · 连续至少 1 节');
+    await tester.tap(find.byTooltip('增加一节'));
+    await tester.pumpAndSettle();
+    expect(session.filter.minimum, 2);
     await tap('重置');
-    await tap('查看 2 间教室');
+    expect(session.filter.minimum, 1);
+    expect(find.text('教学东楼A110（报告厅）'), findsOneWidget);
     expect(find.text('教东C1-204'), findsOneWidget);
     expect(queries, 1);
   });
@@ -301,7 +345,7 @@ void main() {
         'date': today,
         'generation': 1,
         'rows': [
-          {'name': 'A', 'mask': '0000110000111'},
+          {'name': 'A', 'mask': '0?00110000111'},
           {'name': 'B', 'mask': '1111111111111'},
         ],
       });
@@ -312,6 +356,27 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('第5–6节、第11–13节'), findsOneWidget);
+    for (final label in ['空闲', '占用', '其他']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    final card = find.ancestor(of: find.text('A'), matching: find.byType(Card));
+    final bars = tester
+        .widgetList<Container>(
+          find.descendant(of: card, matching: find.byType(Container)),
+        )
+        .where((c) => c.constraints?.maxHeight == 7)
+        .map((c) => (c.decoration! as BoxDecoration).color)
+        .toList();
+    expect(bars, hasLength(13));
+    expect(bars[0], const Color(0xffcf4944));
+    expect(bars[1], const Color(0xffc6cbd2));
+    expect(bars[4], const Color(0xff07835c));
+    expect(find.textContaining('获取时间'), findsNothing);
+    await tester.tap(find.byTooltip('查询说明'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('获取时间'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
     expect(
       tester.getTopLeft(find.text('B')).dy,
       lessThan(tester.getTopLeft(find.text('A')).dy),

@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.*
+import androidx.core.view.WindowCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -53,6 +54,10 @@ class StudyWidgetSettings : Activity() {
     override fun onCreate(saved: Bundle?) {
         setTheme(if (dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
         super.onCreate(saved)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
         setResult(RESULT_CANCELED)
         draft = saved?.getString("draft")?.let { JSONObject(it) } ?: StudyWidget.style(this, widgetId)
         if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) showEditor()

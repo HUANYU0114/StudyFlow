@@ -67,26 +67,33 @@ class ReminderMessage {
     return sameDay ? clock : '$date $clock';
   }
 
-  String _description({required bool live}) {
-    final delta =
-        _event.millisecondsSinceEpoch - delivered.millisecondsSinceEpoch;
+  String get _history {
     final prefix = late ? '补发 · ' : '';
     if (entry.dateOnly) return '$prefix$_time$_action';
+    final delta = _event.millisecondsSinceEpoch - delivered.millisecondsSinceEpoch;
     if (delta <= -60000 || (late && delta < 0)) {
       return '$prefix已于 $_time $_action';
     }
-    if (!live) return '$prefix$_time $_action';
-    if (delta <= 0) return '$prefix现在$_action（$_time）';
-    if (delta < 60000) return '$prefix不到 1 分钟后$_action（$_time）';
-    if (delta <= 60 * 60000) {
-      final minutes = (delta + 59999) ~/ 60000;
-      return '$prefix$minutes 分钟后$_action（$_time）';
-    }
-    return '$prefix将于 $_time $_action';
+    return '$prefix$_time $_action';
   }
 
-  String get live =>
-      '${entry.kind.label} · $_name · ${_description(live: true)}$_room';
+  String get _lead {
+    final verb = entry.kind == ReminderKind.course && _action == '开始'
+        ? '上课'
+        : _action;
+    if (entry.dateOnly) return verb;
+    final delta = _event.millisecondsSinceEpoch - delivered.millisecondsSinceEpoch;
+    if (delta <= -60000 || (late && delta < 0)) return '已$verb';
+    if (delta <= 0) return '现在$verb';
+    if (delta < 60000) return '不到 1 分钟后$verb';
+    final minutes = (delta + 59999) ~/ 60000;
+    if (minutes < 60) return '$minutes 分钟后$verb';
+    if (minutes % 1440 == 0) return '${minutes ~/ 1440} 天后$verb';
+    if (minutes % 60 == 0) return '${minutes ~/ 60} 小时后$verb';
+    return '${minutes ~/ 60} 小时 ${minutes % 60} 分钟后$verb';
+  }
+
+  String get live => '$_lead · $_name · $_time$_room${late ? ' · 补发' : ''}';
 
   BusinessNotice get receipt => BusinessNotice.event(
     kind: NoticeKind.values.byName(entry.kind.name),
@@ -97,7 +104,7 @@ class ReminderMessage {
     identity: entry.item,
     change: [entry.day, entry.at.millisecondsSinceEpoch],
     // Never add a location to an existing cloud-visible notice.
-    title: '$_name · ${_description(live: false)}',
+    title: '$_name · $_history',
     now: delivered,
     day: entry.day,
     item: entry.item,

@@ -33,11 +33,11 @@ Map<String, Object?> _release(
 void main() {
   test('formal downloads support encoded build numbers on both platforms', () {
     const names = [
-      'StudyFlow-Android-arm64-0.10.0+10001.apk',
-      'StudyFlow-Windows-x64-0.10.0+10001-Setup.exe',
+      'StudyFlow-Android-arm64-0.11.0+11001.apk',
+      'StudyFlow-Windows-x64-0.11.0+11001-Setup.exe',
       'SHA256SUMS.txt',
     ];
-    final entry = _release('v0.10.0', downloads: names);
+    final entry = _release('v0.11.0', downloads: names);
     for (final asset in entry['assets'] as List) {
       asset['browser_download_url'] = (asset['browser_download_url'] as String)
           .replaceAll('+', '%2B');
@@ -47,7 +47,7 @@ void main() {
         entry,
         _release('v0.9.0'),
       ], platform)!;
-      expect(result.version.toString(), '0.10.0');
+      expect(result.version.toString(), '0.11.0');
       expect(
         result.download!.pathSegments.last,
         names[platform == ReleasePlatform.android ? 0 : 1],
@@ -104,7 +104,7 @@ void main() {
       );
       final automatic = runtime.check();
       final manual = runtime.check(manual: true);
-      pending.complete([_release('v0.10.1')]);
+      pending.complete([_release('v1.0.0')]);
       await Future.wait([automatic, manual]);
       expect(requests, 1);
       final update = runtime.state.update!;

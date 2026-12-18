@@ -128,7 +128,8 @@
       const cells=all('.class-detail-info',row);
       if (!name || name.length>80 || cells.length!==13) throw Error();
       const mask=cells.map(cell=>{
-        if (!visible(cell) || cell.classList.contains('grey-class')) return '0';
+        if (!visible(cell)) return '?';
+        if (cell.classList.contains('grey-class')) return '0';
         return cell.classList.length===1 && !text(cell) && !cell.children.length ? '1' : '?';
       }).join('');
       return {name,mask};

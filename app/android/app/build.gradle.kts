@@ -42,3 +42,16 @@ dependencies {
 flutter {
     source = "../.."
 }
+
+// A Dart-only dependency restore can silently produce an APK without plugins.
+tasks.named("preBuild") {
+    doFirst {
+        val registration = file("src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java")
+        val source = if (registration.isFile) registration.readText() else ""
+        for ((module, plugin) in mapOf("file_picker" to "FilePickerPlugin", "mobile_scanner" to "MobileScannerPlugin")) {
+            check(rootProject.findProject(":$module") != null && source.contains(".$plugin(")) {
+                "Missing Android plugin $module. Run flutter pub get in app before building."
+            }
+        }
+    }
+}

@@ -185,38 +185,18 @@ class _Page extends State<FreeClassroomPage> {
       for (final row in snapshot?.rows ?? const <RoomRow>[])
         if (row.campus == campus) roomArea(row.name),
     };
-    final areas = (session.areas[campus] ?? <String>{}).intersection(available);
+    final areas = session.areas[campus] ?? const <String>{};
     final filter = session.filter;
     final rooms =
         snapshot
             ?.filter(filter.first, filter.last, filter.minimum)
             .where(
-              (row) =>
-                  row.campus == campus &&
-                  (areas.isEmpty || areas.contains(roomArea(row.name))),
+              (room) =>
+                  room.campus == campus &&
+                  (areas.isEmpty || areas.contains(roomArea(room.name))),
             )
             .toList(growable: false) ??
         [];
-    Future<void> configure() async {
-      final selection = await Navigator.push<(ClassroomFilter, Set<String>)>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ClassroomFilterPage(
-            initial: filter,
-            areas: available,
-            selected: areas,
-            campus: campus,
-            snapshot: snapshot,
-          ),
-        ),
-      );
-      if (selection == null || !mounted) return;
-      setState(() {
-        session.filter = selection.$1;
-        if (campus.isNotEmpty) session.areas[campus] = selection.$2;
-      });
-    }
-
     final compact =
         snapshot != null &&
         (state == RoomStatus.ready || state == RoomStatus.empty);
@@ -229,6 +209,32 @@ class _Page extends State<FreeClassroomPage> {
       appBar: AppBar(
         title: const Text('空闲教室'),
         actions: [
+          IconButton(
+            tooltip: '查询说明',
+            icon: const Icon(Icons.info_outline_rounded),
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: const Text('查询说明'),
+                content: Text(
+                  [
+                    '空闲教室使用独立的服务认证，首次查询可能需要再次登录门户。一次查询两个校区。',
+                    '按最长连续空闲时间排序。绿色为符合条件的空闲节次，红色为已占用，灰色为未确认或未入选。请以现场开放情况为准。',
+                    if (snapshot != null)
+                      '获取时间 ${snapshot.fetched.toString().substring(0, 19)}',
+                    if ((snapshot?.omitted ?? 0) > 0)
+                      '已排除 ${snapshot!.omitted} 条同名记录。',
+                  ].join('\n\n'),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('关闭'),
+                  ),
+                ],
+              ),
+            ),
+          ),
           if (compact)
             IconButton(
               tooltip: '打开官方查询页',
@@ -254,6 +260,7 @@ class _Page extends State<FreeClassroomPage> {
                   return roomCard(
                     rooms[index - 1].name,
                     rooms[index - 1].periods,
+                    rooms[index - 1].mask,
                   );
                 }
                 return Column(
@@ -276,66 +283,19 @@ class _Page extends State<FreeClassroomPage> {
                             }),
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: loading ? null : pickDate,
-                            icon: const Icon(
-                              Icons.calendar_today_outlined,
-                              size: 18,
-                            ),
-                            label: Text(scope.date),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        OutlinedButton.icon(
-                          onPressed: loading ? null : configure,
-                          icon: const Icon(Icons.tune_rounded, size: 18),
-                          label: const Text('筛选'),
-                        ),
-                      ],
+                    ClassroomFilters(
+                      key: ValueKey(campus),
+                      date: scope.date,
+                      onDate: pickDate,
+                      enabled: !loading,
+                      filter: filter,
+                      areas: {...available, ...areas}.toList()..sort(),
+                      selected: areas,
+                      onAreas: (next) =>
+                          setState(() => session.areas[campus] = next),
+                      onFilter: (next) => setState(() => session.filter = next),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        [
-                          if (areas.isNotEmpty) areas.join('、') else '全部区域',
-                          '第${filter.first}–${filter.last}节',
-                          '连续至少 ${filter.minimum} 节',
-                        ].join(' · '),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                    if (compact) ...[
-                      Text(
-                        '独立的服务认证 · 首次查询可能需重新登录门户，再主动查询。',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '仅反映官方空闲记录，不保证现场无人或实际开放。',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ] else ...[
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.secondaryContainer,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Text(
-                            '空闲教室与翱翔教务使用独立的服务认证。首次查询可能需要再次登录翱翔门户。若首次查询失败，请重新进入并完成登录后再次查询。',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSecondaryContainer,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
+                    if (!compact) ...[
                       FilledButton.icon(
                         onPressed: loading
                             ? () => cancel(RoomStatus.cancelled)
@@ -353,19 +313,13 @@ class _Page extends State<FreeClassroomPage> {
                       ),
                       TextButton(
                         onPressed: loading ? null : () => query(official: true),
-                        child: const Text('返回翱翔门户 · 打开官方查询页'),
-                      ),
-                      Text(
-                        '一次查询两个校区，切换页签无需重查。结果仅反映官方空闲记录，不保证现场无人使用或实际开放。',
-                        style: theme.textTheme.bodySmall,
+                        child: const Text('打开官方查询页'),
                       ),
                     ],
-                    const SizedBox(height: 14),
                     if (loading) const LinearProgressIndicator(),
-
-                    if (snapshot == null ||
-                        (state != RoomStatus.ready &&
-                            state != RoomStatus.empty))
+                    if (state == RoomStatus.login)
+                      const Text('首次查询可能需要重新登录门户。', textAlign: TextAlign.center)
+                    else if (!compact)
                       Semantics(
                         liveRegion: true,
                         child: Text(
@@ -381,21 +335,6 @@ class _Page extends State<FreeClassroomPage> {
                       if (state != RoomStatus.ready &&
                           state != RoomStatus.empty)
                         const Text('以下为上次成功查询的结果'),
-                      if (!compact && counts[campus] != null)
-                        Text(
-                          '官方总览 · $campus ${counts[campus]} 行',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      Text(
-                        '${snapshot.scope.date} · ${snapshot.fetched.toString().substring(11, 19)} 获取',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 8),
-                      if (snapshot.omitted > 0)
-                        Text(
-                          '已排除同一校区内无法区分的重名记录，共 ${snapshot.omitted} 行。',
-                          style: theme.textTheme.bodySmall,
-                        ),
                       if (snapshot.incomplete != null)
                         Text(
                           '仅获取${snapshot.scope.campus}，另一个校区未完成。${snapshot.incomplete!.label}',
@@ -410,9 +349,35 @@ class _Page extends State<FreeClassroomPage> {
                       else if (rooms.isEmpty)
                         const Text('当前区域和节次没有匹配教室，请调整筛选条件。')
                       else
-                        Text(
-                          '${rooms.length} 间 · 按最长连续空闲排序',
-                          style: theme.textTheme.titleMedium,
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              '${rooms.length} 间',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            Wrap(
+                              spacing: 12,
+                              children: [
+                                for (final status in _Slot.values)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.circle,
+                                        size: 10,
+                                        color: status.color(context),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(status.label),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
                     ],
                     const SizedBox(height: 8),
@@ -426,7 +391,7 @@ class _Page extends State<FreeClassroomPage> {
     );
   }
 
-  Widget roomCard(String name, List<Period> spans) {
+  Widget roomCard(String name, List<Period> spans, String mask) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Card(
@@ -476,15 +441,18 @@ class _Page extends State<FreeClassroomPage> {
                           final active = spans.any(
                             (p) => i >= p.first && i <= p.last,
                           );
+                          final status = active
+                              ? _Slot.free
+                              : mask[i - 1] == '0'
+                              ? _Slot.busy
+                              : _Slot.other;
                           return Container(
                             margin: const EdgeInsets.symmetric(horizontal: 1),
                             alignment: Alignment.center,
                             height: 7,
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(3),
-                              color: active
-                                  ? colors.primary
-                                  : colors.surfaceContainerHighest,
+                              color: status.color(context),
                             ),
                           );
                         },
@@ -497,5 +465,22 @@ class _Page extends State<FreeClassroomPage> {
         ),
       ),
     );
+  }
+}
+
+enum _Slot {
+  free('空闲'),
+  busy('占用'),
+  other('其他');
+
+  const _Slot(this.label);
+  final String label;
+  Color color(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return switch (this) {
+      free => dark ? const Color(0xff55d6a1) : const Color(0xff07835c),
+      busy => dark ? const Color(0xffff8882) : const Color(0xffcf4944),
+      other => dark ? const Color(0xff737780) : const Color(0xffc6cbd2),
+    };
   }
 }

@@ -63,38 +63,38 @@ void main() {
       ).live;
       expect(
         render(make(ReminderKind.course, room: ' 教西C1-204 ')),
-        '课程 · 模拟电子技术基础 · 30 分钟后开始（08:00） · 教西C1-204',
+        '30 分钟后上课 · 模拟电子技术基础 · 08:00 · 教西C1-204',
       );
       expect(
         render(make(ReminderKind.exam), delay: 310),
-        '考试 · 大学物理 · 30 分钟后开考（08:00）',
+        '30 分钟后开考 · 大学物理 · 08:00',
       );
       expect(
         render(make(ReminderKind.todo, minutes: 0)),
-        '待办 · 工程训练报告 · 现在截止（08:00）',
+        '现在截止 · 工程训练报告 · 08:00',
       );
       expect(
         render(make(ReminderKind.todo, minutes: 0), delay: 240000),
-        '待办 · 工程训练报告 · 补发 · 已于 08:00 截止',
+        '已截止 · 工程训练报告 · 08:00 · 补发',
       );
       expect(
         render(make(ReminderKind.schedule, minutes: 10, end: true)),
-        '日程 · 图书馆自习 · 10 分钟后结束（08:00）',
+        '10 分钟后结束 · 图书馆自习 · 08:00',
       );
       expect(
         render(make(ReminderKind.schedule, minutes: 10)),
-        '日程 · 图书馆自习 · 10 分钟后开始（08:00）',
+        '10 分钟后开始 · 图书馆自习 · 08:00',
       );
       expect(
         render(
           make(ReminderKind.schedule, minutes: 0, end: true),
           delay: 60000,
         ),
-        endsWith('补发 · 已于 08:00 结束'),
+        '已结束 · 图书馆自习 · 08:00 · 补发',
       );
       expect(
         render(make(ReminderKind.exam), delay: 240000),
-        endsWith('补发 · 26 分钟后开考（08:00）'),
+        '26 分钟后开考 · 大学物理 · 08:00 · 补发',
       );
       expect(
         render(
@@ -104,27 +104,27 @@ void main() {
             milestone: '首次上课 · 教西C1-204',
           ),
         ),
-        endsWith('将于 1月2日 08:00 首次上课 · 教西C1-204'),
+        '1 天后首次上课 · 模拟电子技术基础 · 1月2日 08:00 · 教西C1-204',
       );
       expect(
         render(make(ReminderKind.course, minutes: 0, milestone: '结课')),
-        endsWith('现在结课（08:00）'),
+        '现在结课 · 模拟电子技术基础 · 08:00',
       );
       expect(
         render(make(ReminderKind.todo, dateOnly: true)),
-        endsWith('1月2日截止'),
+        '截止 · 工程训练报告 · 1月2日',
       );
       expect(
         render(make(ReminderKind.exam, room: ' \r\n ')),
-        endsWith('30 分钟后开考（08:00）'),
+        '30 分钟后开考 · 大学物理 · 08:00',
       );
       expect(
         render(make(ReminderKind.schedule, minutes: 1), delay: 5000),
-        endsWith('不到 1 分钟后开始（08:00）'),
+        '不到 1 分钟后开始 · 图书馆自习 · 08:00',
       );
       expect(
         render(make(ReminderKind.exam, minutes: 1), delay: 60000),
-        endsWith('补发 · 现在开考（08:00）'),
+        '现在开考 · 大学物理 · 08:00 · 补发',
       );
     },
   );
@@ -335,8 +335,8 @@ void main() {
       await runtime.save(ReminderRules(enabled: true));
       await runtime.update();
       final posted = await first.future.timeout(const Duration(seconds: 4));
-      expect(posted['title'], contains('待办 · 工程训练报告 · 补发 · 已于'));
-      expect(posted['title'], endsWith('截止'));
+      expect(posted['title'], contains('已截止 · 工程训练报告 · '));
+      expect(posted['title'], endsWith(' · 补发'));
       expect(posted['target']['itemId'], 'fixture-1');
       expect(await repository.list(now), isEmpty);
       await messenger.handlePlatformMessage(

@@ -169,16 +169,14 @@ class RoomSnapshot {
     );
   }
 
-  List<({String campus, String name, List<Period> periods})> filter(
-    int first,
-    int last,
-    int minimum,
-  ) {
+  List<({String campus, String name, String mask, List<Period> periods})>
+  filter(int first, int last, int minimum) {
     final result = rows
         .map(
           (row) => (
             campus: row.campus,
             name: row.name,
+            mask: row.mask,
             periods: row.intervals(first, last, minimum),
           ),
         )

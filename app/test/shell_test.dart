@@ -188,7 +188,7 @@ void main() {
   }, skip: !Platform.isWindows);
 
   testWidgets(
-    'home opens classroom with independent sign-in notice on both platforms',
+    'home opens classroom with query help on both platforms',
     (tester) async {
       final desktop = defaultTargetPlatform == TargetPlatform.windows;
       final size = desktop ? const Size(1280, 800) : const Size(360, 740);
@@ -198,7 +198,7 @@ void main() {
       await start(tester, size);
       await tester.tap(desktop ? find.text('空闲教室') : find.byTooltip('空闲教室'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('独立的服务认证'), findsOneWidget);
+      expect(find.byTooltip('查询说明'), findsOneWidget);
       expect(find.text('查询空闲教室'), findsOneWidget);
       expect(find.text('友谊校区'), findsOneWidget);
       expect(find.text('长安校区'), findsOneWidget);
