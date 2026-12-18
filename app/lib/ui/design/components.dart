@@ -31,7 +31,9 @@ class GlassSurface extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: borderRadius,
         color: glass ? surface.withValues(alpha: blur ? .87 : .8) : surface,
-        border: Border.all(color: colors.border),
+        border: glass
+            ? Border.all(color: colors.border.withValues(alpha: .5))
+            : null,
       ),
       child: padding == null ? child : Padding(padding: padding!, child: child),
     );
@@ -71,7 +73,7 @@ class SettingsSection extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: FlowMetrics.field),
     child: GlassSurface(
       glass: false,
-      radius: FlowMetrics.fieldRadius,
+      radius: FlowMetrics.panelRadius,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -80,7 +82,9 @@ class SettingsSection extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 13, 16, 6),
               child: Text(
                 label,
-                style: Theme.of(context).textTheme.titleMedium,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
               ),
             ),
           for (final (index, child) in children.indexed) ...[
@@ -89,7 +93,7 @@ class SettingsSection extends StatelessWidget {
                 height: 1,
                 indent: 12,
                 endIndent: 12,
-                color: context.flow.border,
+                color: context.flow.border.withValues(alpha: .5),
               ),
             child,
           ],
@@ -231,13 +235,13 @@ class SectionHeader extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: Row(
               children: [
-                FlowIconTile(icon: icon, tint: tint ?? colors.accent),
+                Icon(icon, size: 20, color: tint ?? colors.accent),
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
                     title,
                     style: const TextStyle(
-                      fontSize: 16,
+                      fontSize: 17,
                       fontWeight: FontWeight.w700,
                     ),
                   ),

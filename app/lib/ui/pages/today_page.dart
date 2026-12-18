@@ -248,7 +248,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
           key: ValueKey('exam/$day'),
           id: 'exam',
           glass: widget.glass,
-          title: '考试倒计时',
+          title: '近期考试',
           icon: Icons.school_outlined,
           rows: events(projection.exams, exam: true),
           history: events(projection.examHistory, exam: true),
@@ -265,7 +265,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
           hasPendingTasks: projection.todos.isNotEmpty,
           allFinished:
               agenda.isNotEmpty && agenda.every((event) => event.ended),
-          maxHeight: math.max(120, bounds.maxHeight * (wide ? .70 : .38)),
+          maxHeight: math.max(120, bounds.maxHeight * (wide ? .70 : .40)),
           open: openCalendar,
           notice: academic.hasError
               ? TextButton(
@@ -281,7 +281,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
             id: 'todo',
             controller: _todoScroll,
             glass: widget.glass,
-            title: '待办事项',
+            title: '待办',
             icon: Icons.check_box_outlined,
             rows: tasks(projection.todos),
             history: tasks(projection.todoHistory, historical: true),
@@ -670,19 +670,16 @@ class _EventRow extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: _rowVertical),
                   child: Material(
                     key: ValueKey('today-agenda-card-${entry.key}'),
-                    color: _started
-                        ? colors.selected
-                        : colors.field.withValues(alpha: _archived ? .22 : .44),
+                    color: _started ? colors.selected : Colors.transparent,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                      side: BorderSide(
-                        color: _started
-                            ? marker.withValues(alpha: .45)
-                            : colors.muted.withValues(alpha: .12),
+                      borderRadius: BorderRadius.circular(
+                        FlowMetrics.fieldRadius,
                       ),
                     ),
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(
+                        FlowMetrics.fieldRadius,
+                      ),
                       onTap: () => _open(context),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(

@@ -90,7 +90,7 @@ class _TodayPanelState extends State<TodayPanel> {
     );
     return GlassSurface(
       glass: false,
-      background: widget.id == 'exam' ? context.flow.examSurface : null,
+
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -104,7 +104,7 @@ class _TodayPanelState extends State<TodayPanel> {
             onOpen: widget.open,
           ),
           widget.notice ?? const SizedBox.shrink(),
-          const Divider(height: 1),
+
           if (widget.history.isNotEmpty || _expanded)
             Align(
               alignment: Alignment.centerLeft,
@@ -264,7 +264,7 @@ class _TodayAgendaState extends State<TodayAgenda> {
       children: [
         SectionHeader(
           key: const ValueKey('today-agenda-header'),
-          title: '当日时间轴',
+          title: '今日日程',
           icon: Icons.calendar_today_outlined,
           tint: context.flow.info,
           onOpen: widget.open,

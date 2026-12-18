@@ -165,19 +165,23 @@ class _TodoGroup extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
         child: Text(title, style: Theme.of(context).textTheme.titleMedium),
       ),
-      for (final entry in entries) ...[
-        GlassSurface(
-          glass: glass,
-          radius: FlowMetrics.fieldRadius,
-          child: LocalItemTile(
-            key: ValueKey((entry.item.id, entry.completionKey)),
-            entry: entry,
-            showActions: Theme.of(context).platform == TargetPlatform.windows,
-            description: todoDescription(entry),
-          ),
+      GlassSurface(
+        glass: glass,
+        child: Column(
+          children: [
+            for (final (index, entry) in entries.indexed) ...[
+              if (index > 0) const Divider(indent: 64, endIndent: 16),
+              LocalItemTile(
+                key: ValueKey((entry.item.id, entry.completionKey)),
+                entry: entry,
+                showActions:
+                    Theme.of(context).platform == TargetPlatform.windows,
+                description: todoDescription(entry),
+              ),
+            ],
+          ],
         ),
-        const SizedBox(height: FlowMetrics.compact),
-      ],
+      ),
     ],
   );
 }
@@ -364,20 +368,10 @@ class _LocalItemTileState extends ConsumerState<LocalItemTile> {
         ),
       ),
       trailing: widget.showActions && item.kind == ItemKind.todo
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextButton(
-                  onPressed: widget.finishing ? null : () => _showDetails(item),
-                  child: const Text('详情'),
-                ),
-                OutlinedButton(
-                  onPressed: _busy || widget.finishing
-                      ? null
-                      : () => _complete(!done),
-                  child: Text(done ? '恢复' : '完成'),
-                ),
-              ],
+          ? IconButton(
+              tooltip: '详情',
+              icon: const Icon(Icons.info_outline_rounded, size: 20),
+              onPressed: widget.finishing ? null : () => _showDetails(item),
             )
           : widget.status == null
           ? null

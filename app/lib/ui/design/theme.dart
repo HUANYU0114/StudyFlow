@@ -9,7 +9,7 @@ abstract final class FlowMetrics {
   static const editorFieldGap = inset;
   static const editorSectionTop = field;
   static const fieldRadius = 12.0;
-  static const panelRadius = 16.0;
+  static const panelRadius = 18.0;
   static const editorWidth = 648.0;
 }
 
@@ -129,7 +129,33 @@ ThemeData studyFlowTheme(Brightness brightness, {int? accent}) {
       bodyColor: colors.ink,
       displayColor: colors.ink,
     ),
+    cardTheme: CardThemeData(
+      color: colors.panel,
+      elevation: 0,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(FlowMetrics.panelRadius),
+      ),
+    ),
+    dividerTheme: DividerThemeData(
+      color: colors.ink.withValues(alpha: .08),
+      thickness: 1,
+      space: 1,
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: controlShape,
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: colors.panel,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+    ),
     appBarTheme: AppBarTheme(
+      scrolledUnderElevation: 0,
+      centerTitle: false,
       backgroundColor: colors.background,
       foregroundColor: colors.ink,
       elevation: 0,
@@ -143,7 +169,10 @@ ThemeData studyFlowTheme(Brightness brightness, {int? accent}) {
       style: FilledButton.styleFrom(shape: controlShape),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(shape: controlShape),
+      style: OutlinedButton.styleFrom(
+        shape: controlShape,
+        side: BorderSide(color: colors.accent.withValues(alpha: .34)),
+      ),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: colors.panel,
@@ -153,6 +182,8 @@ ThemeData studyFlowTheme(Brightness brightness, {int? accent}) {
       ),
     ),
     expansionTileTheme: ExpansionTileThemeData(
+      shape: const Border(),
+      collapsedShape: const Border(),
       textColor: colors.ink,
       collapsedTextColor: colors.ink,
       iconColor: colors.accent,

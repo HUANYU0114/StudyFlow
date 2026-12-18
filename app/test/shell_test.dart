@@ -845,9 +845,10 @@ void main() {
     (tester) async {
       await start(tester, const Size(393, 810));
       expect(find.byType(FloatingNavBar), findsOneWidget);
-      for (final title in ['当日时间轴', '待办事项', '考试倒计时']) {
+      for (final title in ['今日日程', '近期考试']) {
         expect(find.text(title).hitTestable(), findsOneWidget);
       }
+      expect(control('today-todo-header').hitTestable(), findsOneWidget);
       expect(find.text('演示数据'), findsNothing);
       for (final (destination, title) in [
         ('calendar', '非教学期／待确认'),
@@ -962,11 +963,16 @@ void main() {
             .expanded,
         isTrue,
       );
-      final schedule = tester.getCenter(find.text('当日时间轴'));
-      final exams = tester.getCenter(find.text('考试倒计时'));
+      final schedule = tester.getCenter(find.text('今日日程'));
+      final exams = tester.getCenter(find.text('近期考试'));
       expect(schedule.dx, lessThan(exams.dx));
       expect(exams.dy, closeTo(schedule.dy, 1));
-      final todos = tester.getCenter(find.text('待办事项'));
+      final todos = tester.getCenter(
+        find.descendant(
+          of: control('today-todo-header'),
+          matching: find.text('待办'),
+        ),
+      );
       expect(todos.dx, closeTo(exams.dx, 20));
       expect(todos.dy, greaterThan(exams.dy));
       await tester.binding.setSurfaceSize(const Size(600, 700));
@@ -978,8 +984,8 @@ void main() {
         isFalse,
       );
       expect(
-        tester.getCenter(find.text('考试倒计时')).dx,
-        tester.getCenter(find.text('当日时间轴')).dx,
+        tester.getCenter(find.text('近期考试')).dx,
+        tester.getCenter(find.text('今日日程')).dx,
       );
       await tester.tap(find.byTooltip('展开导航'));
       await tester.pumpAndSettle();
@@ -1078,7 +1084,7 @@ void main() {
       addTearDown(dispatcher.clearTextScaleFactorTestValue);
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('考试倒计时'),
+        find.text('近期考试'),
         100,
         scrollable: find.byType(Scrollable).first,
       );
