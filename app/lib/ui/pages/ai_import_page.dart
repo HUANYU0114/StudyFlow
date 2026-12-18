@@ -556,7 +556,17 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
   );
 
   List<Widget> _materials(BuildContext context) => [
-    Text('导入内容', style: Theme.of(context).textTheme.titleMedium),
+    Text(
+      '导入内容',
+      style: Theme.of(
+        context,
+      ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+    ),
+    const SizedBox(height: 6),
+    Text(
+      '可粘贴通知、课表或名单。确认发送后才会提交给所选 AI 服务，预览并确认后才会写入学序。',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
     const SizedBox(height: FlowMetrics.gap),
     TextField(
       controller: _text,
@@ -566,7 +576,7 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
       enabled: !_busy,
       decoration: const InputDecoration(
         labelText: '输入或粘贴通知',
-        border: OutlineInputBorder(),
+        alignLabelWithHint: true,
       ),
     ),
     TextField(
@@ -574,7 +584,7 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
       maxLength: 500,
       enabled: !_busy,
       decoration: const InputDecoration(
-        labelText: '补充筛选条件（选填）',
+        labelText: '只录入哪些内容（选填）',
         hintText: '例如，只录入第 3 组的工训日程',
       ),
     ),
@@ -612,7 +622,7 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
   List<Widget> _imagePanel(BuildContext context) => [
     Text('图片', style: Theme.of(context).textTheme.titleMedium),
     const SizedBox(height: FlowMetrics.gap),
-    Text(_images.isEmpty ? '尚未添加图片' : '已添加 ${_images.length} 张图片'),
+    Text(_images.isEmpty ? '可添加课表、通知或名单截图' : '已添加 ${_images.length} 张图片'),
     const SizedBox(height: FlowMetrics.gap),
     Wrap(
       spacing: FlowMetrics.gap,
@@ -668,17 +678,6 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
             ),
         ],
       ),
-    const Divider(),
-    const Text('确认发送后，材料才会提交给所配置的识别服务。'),
-    Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton(
-        onPressed: _busy
-            ? null
-            : () => openSettingsModule(context, SettingsModule.ai),
-        child: const Text('AI 服务设置'),
-      ),
-    ),
   ];
 
   Widget _manual() => PopupMenuButton<AiKind>(

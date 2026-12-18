@@ -1010,17 +1010,16 @@ class _AcademicPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final links = DecoratedBox(
-      decoration: BoxDecoration(
-        color: context.flow.panel,
-        border: Border.all(color: context.flow.border),
-        borderRadius: BorderRadius.circular(FlowMetrics.fieldRadius),
-      ),
+    final links = Material(
+      clipBehavior: Clip.antiAlias,
+      color: context.flow.panel,
+      borderRadius: BorderRadius.circular(FlowMetrics.panelRadius),
       child: Column(
         children: [
           for (final destination in Destination.academicChildren) ...[
             ListTile(
               key: ValueKey('academic-${destination.name}'),
+              leading: Icon(destination.icon, color: context.flow.accent),
               title: Text(destination.title),
               trailing: const Icon(Icons.chevron_right_rounded, size: 18),
               onTap: () => onOpen(destination),
@@ -1028,6 +1027,7 @@ class _AcademicPage extends StatelessWidget {
             const Divider(height: 1),
           ],
           ListTile(
+            leading: Icon(Icons.calculate_outlined, color: context.flow.accent),
             title: const Text('绩点规则'),
             trailing: const Icon(Icons.chevron_right_rounded, size: 18),
             onTap: () => openSettingsModule(context, SettingsModule.gradeRules),
@@ -1035,6 +1035,7 @@ class _AcademicPage extends StatelessWidget {
           const Divider(height: 1),
           ListTile(
             key: const ValueKey('education-import'),
+            leading: Icon(Icons.school_outlined, color: context.flow.accent),
             title: const Text('教务接入'),
             trailing: const Icon(Icons.chevron_right_rounded, size: 18),
             onTap: () => openSettingsModule(context, SettingsModule.education),

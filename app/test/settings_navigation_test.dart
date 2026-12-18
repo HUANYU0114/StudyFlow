@@ -1,9 +1,51 @@
 import 'package:flutter/material.dart';
+import 'package:studyflow/domain/business_notice.dart';
+import 'package:studyflow/data/notice_repository.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'shell_test.dart' show start, control;
 
 void main() {
+  testWidgets(
+    'a phone can filter by a category beyond the first row and clear an empty filter',
+    (t) async {
+      await start(
+        t,
+        const Size(360, 740),
+        seed: (db) async {
+          final now = DateTime.now();
+          await NoticeRepository(db).merge([
+            BusinessNotice.event(
+              kind: NoticeKind.exam,
+              type: 'exam',
+              identity: '1',
+              change: 1,
+              title: '考试地点更新',
+              now: now,
+            ),
+          ], now);
+        },
+      );
+      await t.tap(find.byTooltip('通知中心'));
+      await t.pumpAndSettle();
+      expect(find.text('考试地点更新'), findsOneWidget);
+      await t.tap(find.text('全部类型'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('同步').last);
+      await t.pumpAndSettle();
+      expect(find.text('考试地点更新'), findsNothing);
+      await t.tap(find.text('查看全部通知'));
+      await t.pumpAndSettle();
+      expect(find.text('考试地点更新'), findsOneWidget);
+      await t.tap(find.text('全部已读'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('只看未读'));
+      await t.pumpAndSettle();
+      expect(find.text('没有未读通知'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets(
     'search reaches a child directly and preserves its context on back',
     (t) async {
@@ -79,4 +121,3 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 }
-

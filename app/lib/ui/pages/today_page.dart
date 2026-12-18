@@ -10,7 +10,6 @@ import '../../domain/item_colors.dart';
 import '../../domain/item_timing.dart';
 import '../../domain/local_item.dart';
 import '../../domain/today_projection.dart';
-import '../design/components.dart';
 import '../design/theme.dart';
 import '../navigation/destinations.dart';
 import 'item_editor.dart';
@@ -206,37 +205,31 @@ class _TodayPageState extends ConsumerState<TodayPage> {
                     ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(8, 2, 8, 3),
-                    child: GlassSurface(
-                      glass: false,
-                      radius: FlowMetrics.fieldRadius,
-                      child: LocalItemTile(
-                        key: historical
-                            ? _historyKeys.putIfAbsent(
-                                _taskId(entry),
-                                GlobalKey.new,
-                              )
-                            : null,
-                        entry: entry,
-                        clock: widget.clock,
-                        finishing: leaving,
-                        showActions: bounds.maxWidth >= 985,
-                        onRestore: historical
-                            ? () => _keepHistoryPosition(
-                                _taskId(entry),
-                                _todoPanel,
-                              )
-                            : null,
-                        description: todoDescription(
-                          entry,
-                          overdue:
-                              !historical &&
-                              dueGroup(entry, now) == DueGroup.overdue,
-                        ),
-                        urgent:
-                            entry.completedAt == null &&
+                    child: LocalItemTile(
+                      key: historical
+                          ? _historyKeys.putIfAbsent(
+                              _taskId(entry),
+                              GlobalKey.new,
+                            )
+                          : null,
+                      entry: entry,
+                      clock: widget.clock,
+                      finishing: leaving,
+                      showActions: bounds.maxWidth >= 985,
+                      onRestore: historical
+                          ? () =>
+                                _keepHistoryPosition(_taskId(entry), _todoPanel)
+                          : null,
+                      description: todoDescription(
+                        entry,
+                        overdue:
                             !historical &&
                             dueGroup(entry, now) == DueGroup.overdue,
                       ),
+                      urgent:
+                          entry.completedAt == null &&
+                          !historical &&
+                          dueGroup(entry, now) == DueGroup.overdue,
                     ),
                   ),
                 ],
@@ -265,7 +258,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
           hasPendingTasks: projection.todos.isNotEmpty,
           allFinished:
               agenda.isNotEmpty && agenda.every((event) => event.ended),
-          maxHeight: math.max(120, bounds.maxHeight * (wide ? .70 : .40)),
+          maxHeight: math.max(120, bounds.maxHeight * (wide ? .82 : .40)),
           open: openCalendar,
           notice: academic.hasError
               ? TextButton(
@@ -289,7 +282,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
             emptyQuote: projection.todoHistory.isEmpty
                 ? null
                 : TodayQuote.forDay(day, TodayQuoteKind.todo),
-            maxHeight: math.max(140, bounds.maxHeight * .43),
+            maxHeight: math.max(140, bounds.maxHeight * (wide ? .52 : .43)),
             open: () => widget.onOpen(Destination.todo),
           ),
         );

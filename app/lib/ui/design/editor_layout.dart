@@ -85,6 +85,12 @@ class EditorSectionTitle extends StatelessWidget {
       top: FlowMetrics.inset,
       bottom: FlowMetrics.gap,
     ),
-    child: Text(label, style: Theme.of(context).textTheme.titleSmall),
+    child: Text(
+      label,
+      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+        color: context.flow.accent,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
   );
 }

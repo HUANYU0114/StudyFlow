@@ -974,6 +974,7 @@ class _CalendarToolbar extends StatelessWidget {
     );
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         SegmentedButton<CalendarView>(
           showSelectedIcon: false,
@@ -990,6 +991,10 @@ class _CalendarToolbar extends StatelessWidget {
           selected: {current},
           onSelectionChanged: (selection) => onView(selection.single),
           style: SegmentedButton.styleFrom(
+            side: BorderSide(color: colors.border),
+            backgroundColor: colors.panel,
+            selectedBackgroundColor: colors.selected,
+            selectedForegroundColor: colors.accent,
             minimumSize: const Size(34, 38),
             padding: const EdgeInsets.symmetric(horizontal: 8),
             textStyle: theme.textTheme.labelMedium,
@@ -1012,42 +1017,50 @@ class _CalendarToolbar extends StatelessWidget {
         ?desktopAdd,
       ],
     );
+    final heading = Text(
+      current == CalendarView.week ? '周历' : '月历',
+      style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+    );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(7, 10, 7, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            current == CalendarView.week ? '周历' : '月历',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: FlowMetrics.compact),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth >=
-                  MediaQuery.textScalerOf(context).scale(625)) {
-                return Row(
-                  children: [
-                    Expanded(child: navigation),
-                    actions,
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  navigation,
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: actions,
-                  ),
-                ],
-              );
-            },
-          ),
-        ],
+      padding: const EdgeInsets.fromLTRB(9, 6, 9, 6),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context);
+          final width = constraints.maxWidth;
+          final headingRow = Row(
+            children: [
+              heading,
+              const SizedBox(width: 12),
+              Flexible(child: navigation),
+            ],
+          );
+          if (width >= scale.scale(760)) {
+            return Row(
+              children: [
+                Expanded(child: headingRow),
+                actions,
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (width >= scale.scale(330))
+                headingRow
+              else ...[
+                heading,
+                navigation,
+              ],
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: width),
+                  child: actions,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

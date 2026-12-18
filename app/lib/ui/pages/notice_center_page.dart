@@ -47,7 +47,13 @@ class _NoticeCenterState extends State<NoticeCenterPage> {
       }
       return;
     }
-    if (notice == null || !mounted) return;
+    if (!mounted) return;
+    if (notice == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已将全部通知标为已读')));
+      return;
+    }
     Navigator.of(context).pop();
     widget.onOpen(notice);
   }
@@ -92,37 +98,53 @@ class _NoticeCenterState extends State<NoticeCenterPage> {
                       padding: const EdgeInsets.all(12),
                       child: Text(message),
                     ),
-                  SizedBox(
-                    height: 58,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
                         vertical: 8,
                       ),
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: FilterChip(
-                            label: const Text('只看未读'),
-                            selected: _unreadOnly,
-                            onSelected: (value) =>
-                                setState(() => _unreadOnly = value),
-                          ),
-                        ),
-                        for (final kind in <NoticeKind?>[
-                          null,
-                          ...NoticeKind.values,
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text(kind?.label ?? '全部'),
-                              selected: _kind == kind,
-                              onSelected: (_) => setState(() => _kind = kind),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          PopupMenuButton<int>(
+                            tooltip: '按通知类型筛选',
+                            initialValue: _kind?.index ?? -1,
+                            itemBuilder: (_) => [
+                              const PopupMenuItem(
+                                value: -1,
+                                child: Text('全部类型'),
+                              ),
+                              for (final kind in NoticeKind.values)
+                                PopupMenuItem(
+                                  value: kind.index,
+                                  child: Text(kind.label),
+                                ),
+                            ],
+                            onSelected: (index) => setState(
+                              () => _kind = index < 0
+                                  ? null
+                                  : NoticeKind.values[index],
+                            ),
+                            child: Chip(
+                              label: Text(_kind?.label ?? '全部类型'),
+                              avatar: const Icon(Icons.expand_more_rounded),
+                              side: BorderSide.none,
+                              backgroundColor: Theme.of(
+                                context,
+                              ).colorScheme.surface,
                             ),
                           ),
-                      ],
+                          FilterChip(
+                            label: const Text('只看未读'),
+                            selected: _unreadOnly,
+                            onSelected: (v) => setState(() => _unreadOnly = v),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   Expanded(
@@ -132,7 +154,44 @@ class _NoticeCenterState extends State<NoticeCenterPage> {
                         ? const Center(child: CircularProgressIndicator())
                         : visible.isEmpty
                         ? Center(
-                            child: Text(_unreadOnly ? '没有未读通知。' : '没有相关通知。'),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.notifications_none_rounded,
+                                    size: 36,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    all.isEmpty
+                                        ? '暂时还没有通知'
+                                        : _unreadOnly
+                                        ? '没有未读通知'
+                                        : '该类型暂无通知',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
+                                  ),
+                                  if (_kind != null || _unreadOnly)
+                                    TextButton(
+                                      onPressed: () => setState(() {
+                                        _kind = null;
+                                        _unreadOnly = false;
+                                      }),
+                                      child: const Text('查看全部通知'),
+                                    )
+                                  else
+                                    const Padding(
+                                      padding: EdgeInsets.all(12),
+                                      child: Text('提醒和教务变更会显示在这里。'),
+                                    ),
+                                ],
+                              ),
+                            ),
                           )
                         : ListView.separated(
                             itemCount: visible.length,
@@ -146,6 +205,17 @@ class _NoticeCenterState extends State<NoticeCenterPage> {
                                   );
                               final locale = MaterialLocalizations.of(context);
                               return ListTile(
+                                tileColor: notice.read
+                                    ? null
+                                    : Theme.of(context).colorScheme.surface,
+                                titleTextStyle: Theme.of(context)
+                                    .textTheme
+                                    .titleSmall
+                                    ?.copyWith(
+                                      fontWeight: notice.read
+                                          ? FontWeight.w400
+                                          : FontWeight.w600,
+                                    ),
                                 leading: Icon(
                                   notice.read
                                       ? Icons.notifications_none

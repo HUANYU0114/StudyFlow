@@ -102,6 +102,7 @@ class _GradesPageState extends ConsumerState<GradesPage> {
                       child: TextField(
                         onChanged: (value) => setState(() => _query = value),
                         decoration: const InputDecoration(
+                          prefixIcon: Icon(Icons.search_rounded),
                           labelText: '搜索课程名称',
                           isDense: true,
                         ),
@@ -140,7 +141,11 @@ class _GradesPageState extends ConsumerState<GradesPage> {
                   subtitle: Text(gpaText(gpa)),
                 ),
               if (state.grades.isEmpty)
-                const StatePanel(kind: StateKind.offline, title: '暂无本地学业数据')
+                const StatePanel(
+                  kind: StateKind.empty,
+                  title: '暂无本地学业数据',
+                  description: '可导入本地成绩文件，或从学业总览进入教务接入。',
+                )
               else ...[
                 const SizedBox(height: FlowMetrics.field),
                 if (matching.isEmpty) const ListTile(title: Text('没有匹配的成绩')),
