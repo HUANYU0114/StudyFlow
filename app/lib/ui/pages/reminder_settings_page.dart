@@ -425,16 +425,33 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
     final children = <Widget>[
       if (view == null) ...[
         SettingsSection(
-          title: '提醒设置',
           children: [
             for (final entry in _ReminderView.values)
               ListTile(
+                leading: Icon(switch (entry) {
+                  _ReminderView.permission =>
+                    Icons.notifications_active_outlined,
+                  _ReminderView.timing => Icons.alarm_rounded,
+                  _ReminderView.business => Icons.school_outlined,
+                  _ReminderView.sync => Icons.devices_rounded,
+                  _ReminderView.test => Icons.send_outlined,
+                }),
                 title: Text(entry.title),
+                subtitle: Text(switch (entry) {
+                  _ReminderView.permission =>
+                    android ? '通知、自启动、后台耗电和精确闹钟' : '本机通知权限与投递状态',
+                  _ReminderView.timing => '课程、考试、日程和待办的提醒时间',
+                  _ReminderView.business => '考试调整、成绩发布和课表变化',
+                  _ReminderView.sync => '选择接收哪些其他设备上的变更',
+                  _ReminderView.test => '检查本机能否收到提醒',
+                }),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => _open(entry),
               ),
             ListTile(
+              leading: const Icon(Icons.event_note_rounded),
               title: const Text('提醒计划'),
+              subtitle: const Text('查看未来 14 天的提醒'),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => _showUpcoming(rules),
             ),
@@ -768,15 +785,24 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
           (view != null && view != _ReminderView.test))
         const LinearProgressIndicator(),
     ];
-    return Scaffold(
-      appBar: AppBar(title: Text(view?.title ?? '通知与提醒')),
-      body: Align(
-        alignment: Alignment.topLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 920),
-          child: ListView(
-            padding: const EdgeInsets.all(FlowMetrics.field),
-            children: children,
+    final draft = _remoteDraft;
+    final dirty =
+        draft != null &&
+        rules != null &&
+        (draft.enabled != rules.receiveRemote ||
+            !setEquals(draft.muted, rules.mutedRemoteNotices));
+    return SettingsDraftGuard(
+      dirty: dirty,
+      child: Scaffold(
+        appBar: AppBar(title: Text(view?.title ?? '通知与提醒')),
+        body: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 920),
+            child: ListView(
+              padding: const EdgeInsets.all(FlowMetrics.field),
+              children: children,
+            ),
           ),
         ),
       ),

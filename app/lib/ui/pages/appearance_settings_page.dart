@@ -56,6 +56,9 @@ class _AppearanceEditorState extends ConsumerState<_AppearanceEditor> {
         .updateAppearance(_draft);
     if (!mounted) return;
     if (saved) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('外观设置已保存')));
       Navigator.of(context).pop();
     } else {
       setState(() => _saving = false);
@@ -76,132 +79,137 @@ class _AppearanceEditorState extends ConsumerState<_AppearanceEditor> {
     return Theme(
       data: studyFlowTheme(brightness, accent: _draft.accent),
       child: Builder(
-        builder: (context) => Scaffold(
-          appBar: AppBar(title: const Text('外观与个性化')),
-          body: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: FlowMetrics.editorWidth,
-              ),
-              child: ListView(
-                padding: const EdgeInsets.all(FlowMetrics.field),
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: context.flow.panel,
-                      border: Border.all(color: context.flow.border),
-                      borderRadius: BorderRadius.circular(
-                        FlowMetrics.fieldRadius,
+        builder: (context) => SettingsDraftGuard(
+          dirty: _dirty,
+          child: Scaffold(
+            appBar: AppBar(title: const Text('外观与个性化')),
+            body: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: FlowMetrics.editorWidth,
+                ),
+                child: ListView(
+                  padding: const EdgeInsets.all(FlowMetrics.field),
+                  children: [
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: context.flow.panel,
+
+                        borderRadius: BorderRadius.circular(
+                          FlowMetrics.fieldRadius,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: FlowMetrics.inset,
+                              vertical: FlowMetrics.gap,
+                            ),
+                            child: Wrap(
+                              spacing: FlowMetrics.gap,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                const Text('颜色模式'),
+                                for (final (mode, label) in const [
+                                  (AppearanceMode.system, '跟随系统'),
+                                  (AppearanceMode.light, '浅色'),
+                                  (AppearanceMode.dark, '深色'),
+                                ])
+                                  ChoiceChip(
+                                    key: ValueKey('mode-${mode.name}'),
+                                    label: Text(label),
+                                    showCheckmark: false,
+                                    selected: _draft.mode == mode,
+                                    onSelected: _saving
+                                        ? null
+                                        : (_) => setState(
+                                            () =>
+                                                _draft = _draft.withMode(mode),
+                                          ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            title: const Text('主题色'),
+                            subtitle: Text(
+                              '#${(accent & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+                            ),
+                            trailing: CircleAvatar(
+                              radius: 12,
+                              backgroundColor: Color(accent),
+                            ),
+                            onTap: _saving
+                                ? null
+                                : () async {
+                                    final color = await pickThemeColor(
+                                      context,
+                                      _draft.accent,
+                                    );
+                                    if (color == null || !mounted) return;
+                                    final argb = color.toARGB32();
+                                    setState(
+                                      () => _draft = _draft.withAccent(
+                                        argb == brandPrimary.toARGB32()
+                                            ? null
+                                            : argb,
+                                      ),
+                                    );
+                                  },
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            title: const Text('玻璃效果'),
+                            value: _draft.glass,
+                            onChanged: _saving
+                                ? null
+                                : (value) => setState(
+                                    () => _draft = _draft.withGlass(value),
+                                  ),
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            title: const Text('界面动画'),
+                            value: _draft.motion,
+                            onChanged: _saving
+                                ? null
+                                : (value) => setState(
+                                    () => _draft = _draft.withMotion(value),
+                                  ),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    const SizedBox(height: FlowMetrics.field),
+                    Wrap(
+                      spacing: FlowMetrics.gap,
+                      alignment: WrapAlignment.end,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: FlowMetrics.inset,
-                            vertical: FlowMetrics.gap,
-                          ),
-                          child: Wrap(
-                            spacing: FlowMetrics.gap,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              const Text('颜色模式'),
-                              for (final (mode, label) in const [
-                                (AppearanceMode.system, '跟随系统'),
-                                (AppearanceMode.light, '浅色'),
-                                (AppearanceMode.dark, '深色'),
-                              ])
-                                ChoiceChip(
-                                  key: ValueKey('mode-${mode.name}'),
-                                  label: Text(label),
-                                  showCheckmark: false,
-                                  selected: _draft.mode == mode,
-                                  onSelected: _saving
-                                      ? null
-                                      : (_) => setState(
-                                          () => _draft = _draft.withMode(mode),
-                                        ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        ListTile(
-                          title: const Text('主题色'),
-                          subtitle: Text(
-                            '#${(accent & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
-                          ),
-                          trailing: CircleAvatar(
-                            radius: 12,
-                            backgroundColor: Color(accent),
-                          ),
-                          onTap: _saving
+                        TextButton(
+                          onPressed: _saving
                               ? null
-                              : () async {
-                                  final color = await pickThemeColor(
-                                    context,
-                                    _draft.accent,
-                                  );
-                                  if (color == null || !mounted) return;
-                                  final argb = color.toARGB32();
-                                  setState(
-                                    () => _draft = _draft.withAccent(
-                                      argb == brandPrimary.toARGB32()
-                                          ? null
-                                          : argb,
-                                    ),
-                                  );
-                                },
+                              : () =>
+                                    setState(() => _draft = const Appearance()),
+                          child: const Text('恢复默认'),
                         ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          title: const Text('玻璃效果'),
-                          value: _draft.glass,
-                          onChanged: _saving
+                        TextButton(
+                          onPressed: _saving
                               ? null
-                              : (value) => setState(
-                                  () => _draft = _draft.withGlass(value),
-                                ),
+                              : () => Navigator.pop(context),
+                          child: const Text('取消'),
                         ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          title: const Text('界面动画'),
-                          value: _draft.motion,
-                          onChanged: _saving
-                              ? null
-                              : (value) => setState(
-                                  () => _draft = _draft.withMotion(value),
-                                ),
+                        FilledButton(
+                          onPressed: _dirty && !_saving ? _save : null,
+                          child: const Text('保存设置'),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: FlowMetrics.field),
-                  Wrap(
-                    spacing: FlowMetrics.gap,
-                    alignment: WrapAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: _saving
-                            ? null
-                            : () => setState(() => _draft = const Appearance()),
-                        child: const Text('恢复默认'),
-                      ),
-                      TextButton(
-                        onPressed: _saving
-                            ? null
-                            : () => Navigator.pop(context),
-                        child: const Text('取消'),
-                      ),
-                      FilledButton(
-                        onPressed: _dirty && !_saving ? _save : null,
-                        child: const Text('保存设置'),
-                      ),
-                    ],
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

@@ -306,3 +306,44 @@ class FlowField extends StatelessWidget {
     ),
   );
 }
+
+/// Guards system back and the app bar. Explicit Save and Cancel may pop directly.
+class SettingsDraftGuard extends StatelessWidget {
+  const SettingsDraftGuard({
+    super.key,
+    required this.dirty,
+    required this.child,
+  });
+  final bool dirty;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => PopScope<void>(
+    canPop: !dirty,
+    onPopInvokedWithResult: (didPop, _) async {
+      if (didPop || !dirty || ModalRoute.of(context)?.isCurrent != true) return;
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('修改还没保存'),
+          content: const Text('离开后，本次修改会丢失。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('放弃修改'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('继续编辑'),
+            ),
+          ],
+        ),
+      );
+      if (discard == true &&
+          context.mounted &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop();
+      }
+    },
+    child: child,
+  );
+}

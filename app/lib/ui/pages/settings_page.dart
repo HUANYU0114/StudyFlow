@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/release_updates.dart';
 import '../design/theme.dart';
 import 'about_page.dart';
+import 'academic_page.dart';
+import 'education_import_page.dart';
+import 'package:flutter/services.dart';
 import 'appearance_settings_page.dart';
 import 'business_backup_page.dart';
 import 'grades_page.dart';
@@ -23,8 +26,23 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsState extends ConsumerState<SettingsPage> {
   final search = TextEditingController();
+  final focus = FocusNode();
+  final directoryFocus = FocusNode(skipTraversal: true);
+  void openEntry(VoidCallback action) {
+    directoryFocus.requestFocus();
+    FocusManager.instance.applyFocusChangesIfNeeded();
+    action();
+  }
+
+  void clearSearch() {
+    setState(search.clear);
+    focus.unfocus();
+  }
+
   @override
   void dispose() {
+    directoryFocus.dispose();
+    focus.dispose();
     search.dispose();
     super.dispose();
   }
@@ -78,7 +96,18 @@ class _SettingsState extends ConsumerState<SettingsPage> {
       ],
       '数据与应用': [
         ('sync', '云同步', 'WebDAV、设备与恢复密钥', () => open(SettingsModule.sync)),
-        ('data', '数据管理', '本地备份、恢复与成绩导入', () => push('data', const _DataPage())),
+        (
+          'backup',
+          '本地备份与恢复',
+          '导出到文件，或从备份恢复',
+          () => push('data/backup', const BusinessBackupPage()),
+        ),
+        (
+          'local-grades',
+          '本地成绩导入',
+          '从文件预览并导入成绩',
+          () => openLocalGradeImport(context),
+        ),
         (
           'about',
           '关于学序',
@@ -137,27 +166,59 @@ class _SettingsState extends ConsumerState<SettingsPage> {
         ),
       ),
       (
-        'backup',
-        '本地备份与恢复',
-        '数据管理 · 导出或恢复',
-        () => push('data/backup', const BusinessBackupPage()),
+        'import',
+        '手动导入教务数据',
+        '课表、考试与成绩',
+        () => push('education/import', const EducationImportPage()),
       ),
-      (
-        'local-grades',
-        '本地成绩导入',
-        '数据管理 · 导入成绩',
-        () => openLocalGradeImport(context),
-      ),
+      for (final (mode, title, keywords) in [
+        (CalendarManagement.terms, '学期管理', '开学日期、教学周'),
+        (CalendarManagement.courses, '课程管理', '排课与课程信息'),
+        (CalendarManagement.bells, '校区与作息', '上课时间、下课时间与节次'),
+        (CalendarManagement.school, '校历与特殊日期', '放假、调休与补课'),
+      ])
+        (
+          'planner-${mode.name}',
+          title,
+          keywords,
+          () => push(
+            'calendar/${mode.name}',
+            AcademicPlannerPage(section: mode, title: title),
+          ),
+        ),
       ('gpa', '绩点计算规则', '学业 · GPA 与成绩', () => open(SettingsModule.gradeRules)),
     ];
     final query = search.text.trim().toLowerCase();
-    final matches = [...shortcuts, ...groups.values.expand((g) => g)]
-        .where(
-          (e) => query
-              .split(RegExp(r'\s+'))
-              .every((word) => (e.$2 + e.$3).toLowerCase().contains(word)),
-        )
-        .toList();
+    const aliases = <String, String>{
+      'appearance': '深色 浅色 暗色 夜间模式 跟随系统 界面动画 玻璃效果 主题色',
+      'calendar': '课表显示 背景 纪念日 生日 节日 事项筛选',
+      'ai': '智能识别 API Key 密钥 图片 服务地址',
+      'sync': '同步冲突 坚果云 密钥 配对',
+      'widget': '小组件 桌面挂件 字号 倒计时 寄语',
+      'timing': '提醒时间 课程提醒 考试提醒 待办提醒 日程提醒 提前提醒',
+      'automatic': '自动同步教务 教务更新 后台更新',
+      'backup': '数据管理 备份文件 数据导出',
+      'about': '检查更新 版本号 下载 更新公告',
+    };
+    final matches = [...shortcuts, ...groups.values.expand((g) => g)].where((
+      e,
+    ) {
+      final index = [e.$2, e.$3, aliases[e.$1] ?? ''].join(' ').toLowerCase();
+      return query.split(RegExp(r'\s+')).every(index.contains);
+    }).toList();
+    int rank(_SettingEntry e) => e.$2.toLowerCase() == query
+        ? 0
+        : e.$2.toLowerCase().contains(query)
+        ? 1
+        : 2;
+    matches.sort((a, b) => rank(a).compareTo(rank(b)));
+    void submit() {
+      if (query.isEmpty || matches.isEmpty) return;
+      if (matches.length == 1 || rank(matches.first) == 0) {
+        openEntry(matches.first.$4);
+      }
+    }
+
     Widget section(String label, List<_SettingEntry> entries) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -171,65 +232,100 @@ class _SettingsState extends ConsumerState<SettingsPage> {
             ),
           ),
         ),
-        _SettingsList(entries),
+        _SettingsList(entries, openEntry),
       ],
     );
     return LayoutBuilder(
       builder: (context, c) {
-        final wide = c.maxWidth >= 740;
+        final wide =
+            c.maxWidth >= 740 &&
+            MediaQuery.textScalerOf(context).scale(16) <= 22;
         final sections = [
           for (final group in groups.entries) section(group.key, group.value),
         ];
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              key: const ValueKey('settings-search'),
-              controller: search,
-              textInputAction: TextInputAction.search,
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) {
-                if (matches.length == 1) matches.single.$4();
-              },
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search_rounded),
-                hintText: '搜索设置，如提醒、备份',
-                isDense: true,
-                filled: true,
-                fillColor: context.flow.panel,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+              focus.requestFocus();
+              search.selection = TextSelection(
+                baseOffset: 0,
+                extentOffset: search.text.length,
+              );
+            },
+            if (search.text.isNotEmpty)
+              const SingleActivator(LogicalKeyboardKey.escape): clearSearch,
+          },
+          child: Focus(
+            focusNode: directoryFocus,
+            autofocus: desktop,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  focusNode: focus,
+                  key: const ValueKey('settings-search'),
+                  controller: search,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => submit(),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    hintText: wide && desktop
+                        ? '搜索设置，如提醒、备份    Ctrl + F'
+                        : '搜索设置，如提醒、备份',
+                    isDense: true,
+                    filled: true,
+                    fillColor: context.flow.panel,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                    suffixIcon: search.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清除搜索',
+                            onPressed: clearSearch,
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                  ),
                 ),
-                suffixIcon: search.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: '清除搜索',
-                        onPressed: () => setState(search.clear),
-                        icon: const Icon(Icons.close_rounded),
+                if (query.isNotEmpty)
+                  if (matches.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(28),
+                      child: Text(
+                        '未找到对应设置，试试更短的关键词。',
+                        textAlign: TextAlign.center,
                       ),
-              ),
+                    )
+                  else
+                    section('搜索结果', matches)
+                else if (wide && c.maxWidth >= 1024)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final (i, group) in sections.indexed) ...[
+                        if (i > 0) const SizedBox(width: 16),
+                        Expanded(child: group),
+                      ],
+                    ],
+                  )
+                else if (wide)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(children: [sections.first, sections[1]]),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(child: sections.last),
+                    ],
+                  )
+                else
+                  ...sections,
+              ],
             ),
-            if (query.isNotEmpty)
-              if (matches.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(28),
-                  child: Text('未找到对应设置，试试更短的关键词。', textAlign: TextAlign.center),
-                )
-              else
-                section('搜索结果', matches)
-            else if (wide)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: sections.first),
-                  const SizedBox(width: 16),
-                  Expanded(child: Column(children: sections.skip(1).toList())),
-                ],
-              )
-            else
-              ...sections,
-          ],
+          ),
         );
       },
     );
@@ -239,16 +335,16 @@ class _SettingsState extends ConsumerState<SettingsPage> {
 typedef _SettingEntry = (String, String, String, VoidCallback);
 
 class _SettingsList extends StatelessWidget {
-  const _SettingsList(this.entries);
+  const _SettingsList(this.entries, this.openEntry);
+  final void Function(VoidCallback) openEntry;
   final List<_SettingEntry> entries;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: context.flow.panel,
+  Widget build(BuildContext context) => Material(
+    clipBehavior: Clip.antiAlias,
+    color: context.flow.panel,
 
-      borderRadius: BorderRadius.circular(FlowMetrics.fieldRadius),
-    ),
+    borderRadius: BorderRadius.circular(FlowMetrics.panelRadius),
     child: Column(
       children: [
         for (final (index, (id, title, description, open))
@@ -261,6 +357,9 @@ class _SettingsList extends StatelessWidget {
               color: context.flow.border.withValues(alpha: .55),
             ),
           ListTile(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
             key: ValueKey('settings-$id'),
             leading: Icon(
               switch (id) {
@@ -268,7 +367,9 @@ class _SettingsList extends StatelessWidget {
                 'about' => Icons.info_outline_rounded,
                 'data' || 'backup' => Icons.folder_outlined,
                 'local-grades' || 'gpa' => Icons.assessment_outlined,
-                'login' || 'automatic' => Icons.school_outlined,
+                'login' || 'automatic' || 'import' => Icons.school_outlined,
+                _ when id.startsWith('planner-') =>
+                  Icons.calendar_month_outlined,
                 _ =>
                   SettingsModule.values
                           .where((e) => e.name == id)
@@ -290,51 +391,10 @@ class _SettingsList extends StatelessWidget {
               ).textTheme.bodySmall?.copyWith(color: context.flow.muted),
             ),
             trailing: const Icon(Icons.chevron_right_rounded, size: 18),
-            onTap: open,
+            onTap: () => openEntry(open),
           ),
         ],
       ],
-    ),
-  );
-}
-
-class _DataPage extends StatelessWidget {
-  const _DataPage();
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('数据管理')),
-    body: Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: FlowMetrics.editorWidth),
-        child: ListView(
-          padding: const EdgeInsets.all(FlowMetrics.inset),
-          children: [
-            _SettingsList([
-              (
-                'backup',
-                '本地备份与恢复',
-                '导出业务资料或预览后恢复',
-                () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    settings: const RouteSettings(
-                      name: '/settings/data/backup',
-                    ),
-                    builder: (_) => const BusinessBackupPage(),
-                  ),
-                ),
-              ),
-              (
-                'local-grades',
-                '本地成绩导入',
-                '预览并归并本地成绩',
-                () => openLocalGradeImport(context),
-              ),
-            ]),
-          ],
-        ),
-      ),
     ),
   );
 }
