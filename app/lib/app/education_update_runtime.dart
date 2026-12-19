@@ -100,6 +100,7 @@ class EducationUpdateRuntime {
 
   bool _backgroundAllowed = false;
   bool _scheduled = false;
+  int _jobGeneration = 0;
   bool get _canReadEducation => _foreground || _backgroundAllowed || _scheduled;
 
   // Only an already-attached Android engine can receive this request.
@@ -108,10 +109,12 @@ class EducationUpdateRuntime {
     if (_foreground || _scheduled || _manual != 0 || _run != null) {
       return 'pending';
     }
+    final generation = ++_jobGeneration;
     final updates = EducationUpdateRepository(database);
     final state = await updates.read();
     final now = clock?.call() ?? DateTime.now();
-    if (_foreground ||
+    if (generation != _jobGeneration ||
+        _foreground ||
         _scheduled ||
         _manual != 0 ||
         _run != null ||
@@ -141,12 +144,16 @@ class EducationUpdateRuntime {
       if (call.method == 'scheduledRead') {
         return scheduledRead(call.arguments as int);
       }
-      if (call.method == 'stopScheduledRead' && _scheduled) _interrupt();
+      if (call.method == 'stopScheduledRead') {
+        _jobGeneration++;
+        if (_scheduled) _interrupt();
+      }
       return null;
     });
   }
 
   void detachScheduledRead() {
+    _jobGeneration++;
     androidSchedule.setMethodCallHandler(null);
     if (_scheduled) _interrupt();
   }

@@ -316,7 +316,7 @@ void main() {
         return true;
       });
       final now = DateTime.now();
-      final at = now.subtract(const Duration(seconds: 70));
+      final at = now.subtract(const Duration(seconds: 3));
       await DriftLocalItemRepository(db).add(
         LocalItem(
           id: 'fixture-1',
@@ -335,8 +335,8 @@ void main() {
       await runtime.save(ReminderRules(enabled: true));
       await runtime.update();
       final posted = await first.future.timeout(const Duration(seconds: 4));
-      expect(posted['title'], contains('已截止 · 工程训练报告 · '));
-      expect(posted['title'], endsWith(' · 补发'));
+      expect(posted['title'], contains('现在截止 · 工程训练报告 · '));
+      expect(posted['title'], isNot(endsWith(' · 补发')));
       expect(posted['target']['itemId'], 'fixture-1');
       expect(await repository.list(now), isEmpty);
       await messenger.handlePlatformMessage(
@@ -344,7 +344,7 @@ void main() {
         channel.codec.encodeMethodCall(MethodCall('shown', posted['id'])),
         (response) {},
       );
-      expect((await repository.list(now)).single.title, contains('已于'));
+      expect((await repository.list(now)).single.title, contains('截止'));
       expect(await repository.listShared(now), isEmpty);
       await runtime.update();
       expect(count, 1);

@@ -33,6 +33,32 @@ void main() {
   final context = AiContext(now, null);
 
   test(
+    'midnight slot carries its finish day and flat updates still require a target',
+    () async {
+      final db = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final service = AiImportService(db);
+      final preview = await service.read(now);
+      final task = AiCandidate(AiKind.task, AiAction.add, {
+        'title': '排程',
+        'date': '2027-01-02',
+        'start': '23:30',
+        'end': '24:00',
+        'duration': '30',
+      });
+      final slot = preview.slots(task, []).single;
+      expect(slot['lastDate'], '2027-01-03');
+      expect(slot['end'], '00:00');
+      expect(preview.problem(AiSelection(slot)), isNull);
+      final update = parseAiCandidates(
+        '''{"kind":"todo","action":"修改","dueTime":"8:30","evidence":"8:30"}''',
+        context,
+      ).single;
+      expect(update['start'], '08:30');
+      expect(preview.problem(AiSelection(update)), isNotNull);
+    },
+  );
+  test(
     'normalized midnight survives preview, write, edit, delete and re-add',
     () async {
       final db = StudyFlowDatabase(NativeDatabase.memory());

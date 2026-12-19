@@ -108,6 +108,32 @@ void main() {
     now: now,
   );
   test(
+    'WebView integral double milliseconds retain authority, malformed or stale timestamps do not',
+    () async {
+      await apply([exam()]);
+      final stamp = DateTime.now().millisecondsSinceEpoch.toDouble();
+      expect(
+        (await preview([], extra: {'examCapturedAt': stamp})).withdrawals,
+        hasLength(1),
+      );
+      for (final invalid in [
+        stamp + 0.5,
+        stamp.toString(),
+        double.nan,
+        double.infinity,
+        stamp - 310000,
+        stamp + 60000,
+        null,
+      ]) {
+        expect(
+          (await preview([], extra: {'examCapturedAt': invalid})).withdrawals,
+          isEmpty,
+        );
+      }
+    },
+  );
+
+  test(
     'reschedule replaces one alarm, withdrawal cancels it, republication registers only once',
     () async {
       final store = _AlarmStore();

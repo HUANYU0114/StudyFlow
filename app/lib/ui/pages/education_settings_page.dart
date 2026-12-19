@@ -232,7 +232,7 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
           children: [
             SwitchListTile(
               title: const Text('周期自动更新'),
-              subtitle: const Text('登录教务后，打开学序时检查更新，回到应用时按设定间隔补查。'),
+              subtitle: const Text('登录后定期尝试更新。后台受限时，回到学序补查。'),
               value: draft.enabled,
               onChanged: _busy
                   ? null

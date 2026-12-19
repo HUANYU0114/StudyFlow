@@ -73,9 +73,19 @@ class CollectedEducation {
         ? examPage.records
         : const <Map<String, dynamic>>[];
     final diagnosis = examBody?['diagnosis'];
-    final capturedAt = examBody?['examCapturedAt'];
+    // Android WebView can encode Date.now() in scientific notation.
+    // Accept only losslessly representable integral milliseconds, never round.
+    final stamp = examBody?['examCapturedAt'];
+    final capturedAt =
+        stamp is num &&
+            stamp.isFinite &&
+            stamp > 0 &&
+            stamp <= 9007199254740991 &&
+            stamp == stamp.truncate()
+        ? stamp.toInt()
+        : null;
     final verified =
-        capturedAt is int &&
+        capturedAt != null &&
         term != null &&
         term.termId.isNotEmpty &&
         !term.endDate.isBefore(term.startDate) &&

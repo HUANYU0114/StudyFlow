@@ -440,6 +440,8 @@ class AiImportWorkspace {
         'date': civilKey(civilDay(slot.start)),
         'start': aiClock(slot.start),
         'end': aiClock(slot.end),
+        if (civilDay(slot.start) != civilDay(slot.end))
+          'lastDate': civilKey(civilDay(slot.end)),
         'notes': ?task['notes'],
         'location': ?task['location'],
       }, evidence: task.evidence);
@@ -451,7 +453,7 @@ class AiImportWorkspace {
     );
     final duration = int.tryParse(task['duration'] ?? '');
     final start = aiMinute(task['start']);
-    final end = aiMinute(task['end']);
+    final end = aiMinute(task['end'], allowDayEnd: true);
     if (last.isBefore(first) ||
         last.difference(first).inDays > 30 ||
         duration == null ||
@@ -842,13 +844,13 @@ class AiImportWorkspace {
         final periods = <int, LessonTime>{};
         for (final part in _required(c['periods'], '作息表').split(',')) {
           final match = RegExp(
-            r'^([0-9]{1,2})=([0-9:]{5})-([0-9:]{5})$',
+            r'^([0-9]{1,2})=([0-9:：]{4,5})-([0-9:：]{4,5})$',
           ).firstMatch(part.trim());
           if (match == null) throw const AiFailure('作息示例：1=08:00-08:45。');
           final number = _integer(match[1], 1, 99, '节次');
           final time = LessonTime.clock(
             aiMinute(match[2])!,
-            aiMinute(match[3])!,
+            aiMinute(match[3], allowDayEnd: true)!,
           );
           if (periods.containsKey(number) || !time.isValid) {
             throw const AiFailure('作息节次重复或时段无效。');
@@ -1280,7 +1282,7 @@ TeachingWeeks _weeks(String value, AcademicTerm term) {
 
 LessonTime? _lessonTime(AiCandidate c) {
   var start = aiMinute(c['start']);
-  var end = aiMinute(c['end']);
+  var end = aiMinute(c['end'], allowDayEnd: true);
   if (c['periods'] case final label?) {
     final match = RegExp(r'^([0-9]{1,2})(?:-([0-9]{1,2}))?$').firstMatch(label);
     if (match == null || start != null || end != null) {

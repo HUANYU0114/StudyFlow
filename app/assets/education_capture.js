@@ -533,10 +533,27 @@ function studyFlowEducation(kind, window = globalThis.window, termId = null, exa
         const examRows = rows(table);
         // Only the entire, visible, server-rendered examination table can
         // establish absence. A filtered or paginated view is additive only.
+        // The official "unfinished" table keeps previous exams as hidden rows.
+        // Prove every omitted row belongs to a past school day before using
+        // absence as evidence. Unknown structures and same-day rows fail closed.
+        const pastExam = row => {
+            if (shown(row) || !row.classList?.contains("finished") || row.classList.contains("unfinished") || row.cells.length !== 3) return false;
+            const times = row.querySelectorAll(".time");
+            if (times.length !== 1) return false;
+            const value = text(times[0].textContent);
+            const dates = value.match(/\d{4}-\d{2}-\d{2}/g) || [];
+            const clocks = value.match(/(?:[01]?\d|2[0-3]):[0-5]\d/g) || [];
+            if (dates.length !== 1 || clocks.length !== 2 ||
+                !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}[-~～—–至]\d{2}:\d{2}$/.test(value) ||
+                clocks[1] <= clocks[0]) return false;
+            const day = Date.parse(dates[0] + "T00:00:00Z");
+            return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === dates[0] &&
+                day + (24 - 8) * 3600000 <= Date.now();
+        };
         const fullTable = doc.readyState === "complete" &&
             !table.closest('[aria-busy=true]') && !paginated(doc) &&
             doc.querySelectorAll("#exams").length === 1 && table.tBodies.length > 0 &&
-            [...table.tBodies].every(body => [...body.rows].every(r => examRows.includes(r))) &&
+            [...table.tBodies].every(body => [...body.rows].every(r => examRows.includes(r) || pastExam(r))) &&
             ![...doc.querySelectorAll('input[type=search],input[name*=filter]')].some(el => el.value?.trim());
         const recognizedColumns = fields.courseName >= 0 &&
             (fields.time >= 0 || fields.examDate >= 0 || fields.startTime >= 0);

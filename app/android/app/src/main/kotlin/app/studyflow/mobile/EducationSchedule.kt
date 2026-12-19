@@ -89,7 +89,7 @@ internal object EducationSchedule {
                 if (context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork != null) return
             }
         } else if (!alreadyPending) {
-            outcome(context, if (bridge == null) "进程已回收，等待打开" else "交由前台处理")
+            outcome(context, if (bridge == null) "无可用页面，等待打开" else "交由前台处理")
         }
         notifyPending(context)
     }

@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const script = fs.readFileSync(path.resolve(__dirname, '../../assets/education_capture.js'), 'utf8');
 
-function readExam({ cells = [], headers = ['考试时间', '课程名称'], loading = false } = {}) {
+function readExam({ hidden = [], cells = [], headers = ['考试时间', '课程名称'], loading = false } = {}) {
   const document = {
     readyState: 'complete',
     defaultView: { getComputedStyle: () => ({ visibility: 'visible' }) },
@@ -20,11 +20,20 @@ function readExam({ cells = [], headers = ['考试时间', '课程名称'], load
     querySelector: () => null,
     querySelectorAll: () => [],
   } : null;
+  const bodyRows = [
+    ...(row ? [row] : []),
+    ...hidden.map(({ finished = true, time }) => ({
+      ...shown('TR', ''), cells: [{tagName:'TD'}, {tagName:'TD'}, {tagName:'TD'}],
+      getClientRects: () => [],
+      classList: { contains: name => name === (finished ? 'finished' : 'unfinished') },
+      querySelectorAll: selector => selector === '.time' && time ? [{ textContent: time }] : [],
+    })),
+  ];
   const table = {
     ...shown('TABLE', ''),
     tHead: { rows: [{ cells: headers.map(label => shown('TH', label)), querySelector: () => true }] },
-    tBodies: [{ rows: row ? [row] : [] }],
-    rows: row ? [row] : [],
+    tBodies: [{ rows: bodyRows }],
+    rows: bodyRows,
     closest: () => loading ? table : null,
     querySelectorAll: () => [],
   };
@@ -46,4 +55,15 @@ test('official exam table shapes distinguish no exams from a broken or loading t
   assert.equal(readExam({ cells: ['broken', ''] }).status, 'parse_error');
   assert.notEqual(readExam({ headers: ['新版未知字段'] }).status, 'empty');
   assert.notEqual(readExam({ loading: true }).status, 'empty');
+});
+
+test('hidden rows must be verified history before declaring no pending exams', () => {
+  const verify = hidden => readExam({ headers: [], cells: ['暂无"未结束"的考试安排'], hidden }).examComplete;
+  const previous = {time:'2020-06-12 08:00-10:00'};
+  assert.equal(verify(Array(19).fill(previous)), true);
+  for (const unsafe of [
+    {time:'2099-06-12 08:00-10:00'}, {time:'2020-02-31 08:00-10:00'},
+    {time:'2020-06-12 待定'}, {...previous, finished:false}, {},
+    {time:'2020-06-12 08:00-10:00 2099-09-01'},
+  ]) assert.equal(verify([previous, unsafe]), false);
 });

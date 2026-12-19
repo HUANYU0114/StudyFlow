@@ -383,8 +383,10 @@ AiCandidate _parseCandidate(
       throw const AiFailure('事项内容应按字段填写，请手动添加。');
     }
   } else {
-    // Flat output is accepted only for additions and whitelisted fields.
-    if (action != AiAction.add) throw const AiFailure('缺少变更内容，请核对原事项。');
+    // Flat updates must pass the same target and field checks as nested ones.
+    if (action != AiAction.add && action != AiAction.update) {
+      throw const AiFailure('缺少变更内容，请核对原事项。');
+    }
     raw = Map.of(item)..removeWhere((k, _) => _metadata.contains(k));
   }
   final unsure = item['uncertain'] ?? const [];
@@ -406,10 +408,13 @@ AiCandidate _parseCandidate(
       (token is! String || offered[token] != kind || action == AiAction.add)) {
     throw const AiFailure('引用的原事项不在本次匹配范围内，请手动选择。');
   }
-  for (final alias in const {
+  for (final alias in {
     'name': 'title',
     'startTime': 'start',
     'endTime': 'end',
+    if (kind == AiKind.todo) 'dueDate': 'date',
+    if (kind == AiKind.todo) 'dueTime': 'start',
+    if (kind == AiKind.todo) 'time': 'start',
   }.entries) {
     if (!raw.containsKey(alias.key)) continue;
     if (raw.containsKey(alias.value) || unsure.contains(alias.key)) {
@@ -540,9 +545,10 @@ adjustment category 取 change/cancel/makeup，date 原日期，lastDate 目标�
 学期与设备时间上下文 ${context.prompt}
 ''';
 
-int? aiMinute(String? text) {
+int? aiMinute(String? text, {bool allowDayEnd = false}) {
   if (text == null) return null;
   text = _normalizeField('start', text.trim());
+  if (allowDayEnd && text == '24:00') return 1440;
   if (!RegExp(r'^([01][0-9]|2[0-3]):[0-5][0-9]$').hasMatch(text)) {
     throw const AiFailure('时刻须为 24 小时制 HH:mm。');
   }
@@ -550,6 +556,9 @@ int? aiMinute(String? text) {
 }
 
 DateTime aiWall(String day, int minute) {
+  if (minute == 1440) {
+    return aiWall(civilKey(shiftDay(parseCivilDay(day), 1)), 0);
+  }
   final date = parseCivilDay(day);
   final time = DateTime(
     date.year,
