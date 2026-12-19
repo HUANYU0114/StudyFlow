@@ -117,6 +117,7 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
     }
     if (widget.widgetsEnabled && (Platform.isAndroid || Platform.isWindows)) {
       _educationUpdates = ref.read(educationUpdateRuntimeProvider);
+      if (Platform.isAndroid) _educationUpdates?.bindScheduledRead();
       final state = WidgetsBinding.instance.lifecycleState;
       final resident = _isWindowsResident(state);
       if (resident) _visible = false;
@@ -265,6 +266,7 @@ class _StudyFlowAppState extends ConsumerState<StudyFlowApp> {
   @override
   void dispose() {
     _minuteTimer?.cancel();
+    if (Platform.isAndroid) _educationUpdates?.detachScheduledRead();
     _educationUpdates?.setForeground(false);
     unawaited(_widgets?.close());
     _reminders?.dispose();

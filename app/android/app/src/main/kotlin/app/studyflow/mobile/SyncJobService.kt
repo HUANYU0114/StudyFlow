@@ -69,7 +69,62 @@ class SyncJobService : JobService() {
     }
     private val cancelTimeout = Runnable { finish() }
 
+    // Separate ownership: a cloud sync or widget job must not finish this one.
+    private var reading: JobParameters? = null
+    private var reader: MethodChannel? = null
+    private val readTimeout = Runnable { reading?.let { endRead(it, "后台读取超时", abort = true) } }
+
+    private fun endRead(job: JobParameters, outcome: String, abort: Boolean = false, stopped: Boolean = false) {
+        if (reading !== job) return
+        reading = null
+        main.removeCallbacks(readTimeout)
+        if (abort && reader === EducationSchedule.bridge) reader?.invokeMethod("stopScheduledRead", null)
+        reader = null
+        EducationSchedule.outcome(this, outcome)
+        if (!stopped) jobFinished(job, false)
+        if (abort) EducationSchedule.notifyPending(this)
+    }
+
+    private fun startRead(job: JobParameters): Boolean {
+        val eligible = job.extras.getLong("eligible", -1)
+        if (!EducationSchedule.current(this, eligible)) return false
+        val target = EducationSchedule.bridge
+        if (target == null || EducationSchedule.mainVisible || EducationSchedule.updateRunning || reading != null) {
+            EducationSchedule.outcome(this, "等待前台补更")
+            EducationSchedule.notifyPending(this)
+            return false
+        }
+        reading = job
+        reader = target
+        EducationSchedule.outcome(this, "正在复用官方会话")
+        main.postDelayed(readTimeout, 150_000)
+        main.post {
+            if (reading !== job) return@post
+            if (target !== EducationSchedule.bridge || !EducationSchedule.current(this, eligible)) {
+                endRead(job, "会话或计划变化", abort = true)
+                return@post
+            }
+            target.invokeMethod("scheduledRead", eligible, object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    val status = when (result) {
+                        "updated" -> "后台更新完成"
+                        "failed" -> "后台更新未完成"
+                        else -> "等待前台补更"
+                    }
+                    endRead(job, status)
+                    if (result == "failed") ReminderHost.enqueue(applicationContext)
+                    if (result != "updated") EducationSchedule.notifyPending(applicationContext)
+                }
+                override fun error(code: String, message: String?, details: Any?) =
+                    endRead(job, "通道不可用", abort = true)
+                override fun notImplemented() = endRead(job, "未连接页面", abort = true)
+            })
+        }
+        return true
+    }
+
     override fun onStartJob(parameters: JobParameters): Boolean {
+        if (parameters.jobId == EducationSchedule.READ) return startRead(parameters)
         val checkDue = parameters.jobId == ReminderHost.CHECK
         if (parameters.jobId == ReminderHost.AUDIT || checkDue) {
             // Independent of the Flutter engine and any concurrent sync job.
@@ -167,6 +222,10 @@ class SyncJobService : JobService() {
     }
 
     override fun onStopJob(parameters: JobParameters): Boolean {
+        if (parameters.jobId == EducationSchedule.READ) {
+            endRead(parameters, "系统中止读取", abort = true, stopped = true)
+            return false
+        }
         if (params !== parameters) return false
         params = null
         main.removeCallbacks(timeout)

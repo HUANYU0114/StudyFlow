@@ -184,6 +184,67 @@ class _PausedLogin extends _Boundary {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
+    'Android scheduled read requires consent, a current job and no manual owner',
+    () async {
+      final database = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final boundary = _Boundary();
+      final updates = EducationUpdateRepository(database);
+      var changed = 0;
+      final runtime = EducationUpdateRuntime(
+        database,
+        boundary: boundary,
+        clock: () => now,
+        changed: () => changed++,
+      );
+      expect(await runtime.scheduledRead(0), 'pending');
+      await updates.configure(true, 1, datasets: {EducationDataset.exams});
+      await updates.authenticated();
+      final eligible = (await updates.read()).eligibleAt;
+      expect(await runtime.scheduledRead(eligible + 1), 'pending');
+      await runtime.enterManual();
+      expect(await runtime.scheduledRead(eligible), 'pending');
+      runtime.leaveManual();
+      expect(boundary.portalReads, 0);
+      expect(await runtime.scheduledRead(eligible), 'updated');
+      expect(changed, 1);
+      expect(
+        await DriftLocalItemRepository(database).listActive(),
+        hasLength(1),
+      );
+      expect(await runtime.scheduledRead(eligible), 'pending');
+      expect(boundary.officialLogins, 0);
+      expect(boundary.portalReads, 1);
+    },
+  );
+  test(
+    'Android scheduled authentication failure never opens an Activity',
+    () async {
+      final db = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final boundary = _Boundary()..authenticationRequired = true;
+      final updates = EducationUpdateRepository(db);
+      await updates.configure(true, 1, datasets: {EducationDataset.exams});
+      await updates.authenticated();
+      var notified = 0;
+      final runtime = EducationUpdateRuntime(
+        db,
+        boundary: boundary,
+        clock: () => now,
+        changed: () => fail('unexpected write'),
+        noticeReady: () => notified++,
+      );
+      expect(
+        await runtime.scheduledRead((await updates.read()).eligibleAt),
+        'failed',
+      );
+      expect(notified, 1);
+      expect(boundary.officialLogins, 0);
+      expect((await updates.read()).lastSuccess, isNull);
+      expect(await NoticeRepository(db).list(now), isNotEmpty);
+    },
+  );
+  test(
     'Windows automatic update reuses the session and skips an out-of-date default term',
     () async {
       final database = StudyFlowDatabase(NativeDatabase.memory());

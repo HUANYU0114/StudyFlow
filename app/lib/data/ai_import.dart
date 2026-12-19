@@ -313,6 +313,16 @@ class AiImportWorkspace {
   /// duplicate warnings are advisory and never authorize a write.
   String? problem(AiSelection selection) {
     final c = selection.candidate;
+    if (c.fields.keys.any((key) => !aiKindFields[c.kind]!.contains(key)) ||
+        c.clear.any(
+          (key) =>
+              c.action != AiAction.update ||
+              !aiClearable.contains(key) ||
+              !aiKindFields[c.kind]!.contains(key) ||
+              c.fields.containsKey(key),
+        )) {
+      return '字段与操作或事项类型不符，请重新核对。';
+    }
     if (c.reviewReason != null) return c.reviewReason;
     if (c.uncertain.isNotEmpty) {
       final fields = c.uncertain.map((name) => aiFields[name]).join('、');
@@ -509,8 +519,22 @@ class AiImportWorkspace {
     return items.firstWhere((row) => row.id == selection.target);
   }
 
-  LocalItem _item(AiSelection selection, LocalItem? old, {DateTime? at}) {
-    final c = selection.candidate;
+  LocalItem _item(
+    AiSelection selection,
+    LocalItem? old, {
+    DateTime? at,
+    String? freshId,
+  }) {
+    var c = selection.candidate;
+    if (c['start'] == '24:00' || c['end'] == '24:00') {
+      final day = c.date('date', context) ?? old?.civilDate;
+      if (day == null) throw const AiFailure('24:00 需要日期才能换算为次日零点。');
+      c = AiCandidate(c.kind, c.action, {
+        ...c.fields,
+        'date': day,
+        if (c['lastDate'] != null) 'lastDate': c.date('lastDate', context)!,
+      }, clear: c.clear);
+    }
     if (old != null && c.action == AiAction.supplement) {
       final prevented = {
         'date': old.civilDate,
@@ -661,6 +685,7 @@ class AiImportWorkspace {
     final item = LocalItem(
       id:
           old?.id ??
+          freshId ??
           _stable([
             kind.name,
             _normalize(title),
@@ -1057,11 +1082,26 @@ class AiImportService {
                   variables: [Variable(item.id)],
                 )
                 .getSingleOrNull();
-            if (priorId != null || rows.any((row) => _duplicate(row, item))) {
+            if (rows.any((row) => _duplicate(row, item))) {
               skipped++;
               continue;
             }
-            await repository.add(item);
+            // A deleted or rescheduled row can still own the deterministic
+            // id. Preserve its identity/tombstone and insert a distinct row.
+            await repository.add(
+              priorId == null
+                  ? item
+                  : live._item(
+                      selection,
+                      null,
+                      at: now,
+                      freshId: _stable([
+                        item.id,
+                        now.microsecondsSinceEpoch,
+                        applied,
+                      ]),
+                    ),
+            );
           } else if (_businessEquals(previous, item)) {
             skipped++;
             continue;

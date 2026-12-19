@@ -61,7 +61,7 @@ void main() {
         case 'scheduled':
           return {
             for (final x in scheduled.entries)
-              x.key: x.value['token'] as String,
+              x.key: x.value['registration'] as String,
           };
         case 'reconcile':
           final args = call.arguments as Map;
@@ -152,7 +152,33 @@ void main() {
   );
 
   test(
-    'restart only recovers recent tasks and still maintains unchanged alarms',
+    'completed todo is cancelled; reopening rebuilds its current registration',
+    () async {
+      final repo = DriftLocalItemRepository(db);
+      await repo.add(todo(90));
+      await runtime.update();
+      final first = scheduled.values.single;
+      final changed = DateTime.now().millisecondsSinceEpoch + 100;
+      expect(
+        await repo.setTodoCompletion('n03-todo', null, true, changed),
+        true,
+      );
+      await runtime.update();
+      expect(scheduled, isEmpty);
+      expect(
+        await repo.setTodoCompletion('n03-todo', null, false, changed + 1),
+        true,
+      );
+      await runtime.update();
+      expect(
+        scheduled.values.single['todoRevision'],
+        greaterThan(first['todoRevision'] as int),
+      );
+      expect(scheduled.values.single['token'], first['token']);
+    },
+  );
+  test(
+    'restart excludes expired tasks and still maintains unchanged alarms',
     () async {
       final items = DriftLocalItemRepository(db);
       for (final minutes in [-180, -31, -10, 90]) {
@@ -161,12 +187,12 @@ void main() {
       await runtime.update();
       expect(
         scheduled.values.map((e) => e['itemId']),
-        unorderedEquals(['task--10', 'task-90']),
+        unorderedEquals(['task-90']),
       );
       final completed = updates.stream.first;
       await AndroidReminderRuntime(db).update();
       await completed.timeout(const Duration(seconds: 3));
-      expect(operations, ['upsert', 'upsert']);
+      expect(operations, ['upsert']);
     },
   );
 }

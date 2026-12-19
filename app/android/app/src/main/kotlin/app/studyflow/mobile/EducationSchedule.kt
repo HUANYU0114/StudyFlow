@@ -8,6 +8,18 @@ import android.os.PersistableBundle
 
 internal object EducationSchedule {
     const val JOB = 8010
+    const val READ = 8012
+    var bridge: io.flutter.plugin.common.MethodChannel? = null
+
+    fun outcome(context: Context, value: String) {
+        prefs(context).edit().putString("outcome", value).apply()
+    }
+
+    fun current(context: Context, eligible: Long): Boolean {
+        val state = prefs(context)
+        return eligible >= 0 && state.getLong("eligible", -1) == eligible &&
+            state.getLong("pending", -1) == eligible && System.currentTimeMillis() >= eligible
+    }
     var mainVisible = false
     var updateRunning = false
 
@@ -20,6 +32,7 @@ internal object EducationSchedule {
         val state = prefs(context)
         if (due == null || eligible == null) {
             scheduler(context).cancel(JOB)
+            scheduler(context).cancel(READ)
             check(state.edit().remove("due").remove("eligible").remove("pending").remove("registered").commit())
             ReminderHost.cancelEducationPending(context)
             return
@@ -29,8 +42,9 @@ internal object EducationSchedule {
         if (changedDue || state.getLong("eligible", -1L) != eligible) {
             scheduler(context).cancel(JOB)
             val edit = state.edit().putLong("due", due).putLong("eligible", eligible)
+            // Retry eligibility can move while the original due time stays fixed.
+            edit.remove("pending")
             if (changedDue) {
-                edit.remove("pending")
                 ReminderHost.cancelEducationPending(context)
             }
             check(edit.commit())
@@ -61,13 +75,30 @@ internal object EducationSchedule {
             android.os.Handler(android.os.Looper.getMainLooper()).post { restore(context, replace = true) }
             return
         }
-        val due = state.getLong("due", -1L)
         val alreadyPending = state.contains("pending")
         if (!alreadyPending) {
             check(state.edit().putLong("pending", eligible)
                 .putLong("triggeredAt", System.currentTimeMillis()).commit())
         }
-        if (!alreadyPending && !mainVisible && !updateRunning && state.getBoolean("notify", false) &&
+        if (!alreadyPending && bridge != null && !mainVisible && !updateRunning) {
+            val data = PersistableBundle().apply { putLong("eligible", eligible) }
+            val read = JobInfo.Builder(READ, ComponentName(context, SyncJobService::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setExtras(data).build()
+            if (scheduler(context).schedule(read) == JobScheduler.RESULT_SUCCESS) {
+                outcome(context, "等待联网读取")
+                if (context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork != null) return
+            }
+        } else if (!alreadyPending) {
+            outcome(context, if (bridge == null) "进程已回收，等待打开" else "交由前台处理")
+        }
+        notifyPending(context)
+    }
+
+    fun notifyPending(context: Context) {
+        val state = prefs(context)
+        val due = state.getLong("due", -1L)
+        if (current(context, state.getLong("pending", -1)) &&
+            !mainVisible && !updateRunning && state.getBoolean("notify", false) &&
             state.getLong("notifiedDue", -1L) != due &&
             ReminderHost.educationPending(context)) {
             state.edit().putLong("notifiedDue", due).apply()
@@ -76,12 +107,13 @@ internal object EducationSchedule {
 
     fun setNotifications(context: Context, enabled: Boolean) {
         check(prefs(context).edit().putBoolean("notify", enabled).commit())
-        if (!enabled) ReminderHost.cancelEducationPending(context)
+        if (!enabled) ReminderHost.cancelEducationPending(context) else notifyPending(context)
     }
 
     fun status(context: Context): Map<String, Any> {
         val state = prefs(context)
         return mapOf(
+            "educationOutcome" to (state.getString("outcome", null) ?: "暂无记录"),
             "educationNotify" to state.getBoolean("notify", false),
             "educationJob" to (scheduler(context).getPendingJob(JOB) != null),
             "educationRegistration" to state.getBoolean("registered", false),

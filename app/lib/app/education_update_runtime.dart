@@ -99,7 +99,57 @@ class EducationUpdateRuntime {
   Future<List<String>>? _run;
 
   bool _backgroundAllowed = false;
-  bool get _canReadEducation => _foreground || _backgroundAllowed;
+  bool _scheduled = false;
+  bool get _canReadEducation => _foreground || _backgroundAllowed || _scheduled;
+
+  // Only an already-attached Android engine can receive this request.
+  // No foreground login, credential handling or manual-page takeover.
+  Future<String> scheduledRead(int eligible) async {
+    if (_foreground || _scheduled || _manual != 0 || _run != null) {
+      return 'pending';
+    }
+    final updates = EducationUpdateRepository(database);
+    final state = await updates.read();
+    final now = clock?.call() ?? DateTime.now();
+    if (_foreground ||
+        _scheduled ||
+        _manual != 0 ||
+        _run != null ||
+        !state.automaticDue(now) ||
+        state.eligibleAt != eligible ||
+        state.failureKind == 'authentication' ||
+        state.inFlight) {
+      return 'pending';
+    }
+    _scheduled = true;
+    try {
+      await run(now);
+      final result = await updates.read();
+      if (result.lastAttempt != now.millisecondsSinceEpoch) return 'pending';
+      return switch (result.phase) {
+        'succeeded' => 'updated',
+        'failed' => 'failed',
+        _ => 'pending',
+      };
+    } finally {
+      _scheduled = false;
+    }
+  }
+
+  void bindScheduledRead() {
+    androidSchedule.setMethodCallHandler((call) async {
+      if (call.method == 'scheduledRead') {
+        return scheduledRead(call.arguments as int);
+      }
+      if (call.method == 'stopScheduledRead' && _scheduled) _interrupt();
+      return null;
+    });
+  }
+
+  void detachScheduledRead() {
+    androidSchedule.setMethodCallHandler(null);
+    if (_scheduled) _interrupt();
+  }
 
   void setForeground(
     bool value, {
@@ -243,6 +293,8 @@ class EducationUpdateRuntime {
       status.add(
         immediate
             ? "触发 · 手动更新"
+            : _scheduled
+            ? '触发 · Android 后台任务'
             : startup
             ? "触发 · 冷启动"
             : resume
@@ -250,6 +302,7 @@ class EducationUpdateRuntime {
             : "触发 · 周期更新",
       );
       final openOfficialLogin =
+          !_scheduled &&
           _foreground &&
           (!reuseWindowsSession || previous.failureKind == 'authentication');
       if (openOfficialLogin) {
@@ -292,7 +345,11 @@ class EducationUpdateRuntime {
         }
       } else {
         status.add(
-          _foreground ? 'Windows · 检查现有官方会话' : 'Windows 驻留 · 检查现有官方会话',
+          _scheduled
+              ? 'Android 后台 · 检查现有官方会话'
+              : _foreground
+              ? 'Windows · 检查现有官方会话'
+              : 'Windows 驻留 · 检查现有官方会话',
         );
       }
       await publish('refreshing', '刷新教务连接 · 已开始');

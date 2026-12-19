@@ -200,6 +200,8 @@ class ReminderEntry {
     this.location,
     this.ends = false,
     this.dateOnly = false,
+    this.todoRevision,
+    this.todoUpdated,
   });
 
   final String id;
@@ -214,6 +216,15 @@ class ReminderEntry {
   final String? location;
   final bool ends;
   final bool dateOnly;
+  final int? todoRevision;
+  final int? todoUpdated;
+
+  // Zero-offset alarms fire after the start of the specified minute.
+  bool expiredTodo(DateTime now) =>
+      kind == ReminderKind.todo &&
+      !now.isBefore(
+        at == event ? event.add(const Duration(minutes: 1)) : event,
+      );
 
   // Keep the 10001 delivery token stable across metadata upgrades. A room
   // change refreshes the pending payload without replaying a sent alert.
@@ -234,6 +245,8 @@ class ReminderEntry {
     ..._identity(),
     if (location != null) 'location': location,
     if (dateOnly) 'dateOnly': true,
+    if (todoRevision != null) 'todoRevision': todoRevision,
+    if (todoUpdated != null) 'todoUpdated': todoUpdated,
   };
 
   String get token =>
@@ -332,7 +345,11 @@ class ReminderPlanner {
             )
             .toString()
             .substring(0, 32);
-        byId[key] = ReminderEntry(
+        final planned = ReminderEntry(
+          todoRevision: kind == ReminderKind.todo ? local?.item.revision : null,
+          todoUpdated: kind == ReminderKind.todo
+              ? local?.item.updatedAtUtcMs
+              : null,
           id: key,
           kind: kind,
           at: at,
@@ -346,6 +363,7 @@ class ReminderPlanner {
           day: civilKey(day),
           instance: entry.key,
         );
+        if (!planned.expiredTodo(now)) byId[key] = planned;
       }
     }
     if (rules.offsets[ReminderKind.course]?.isEmpty != true) {
@@ -421,10 +439,12 @@ class ReminderScheduler {
     final desired = {
       for (final entry in plan)
         if (now == null ||
-            !entry.at.isBefore(now) ||
-            (recoverRecent || registered[entry.id] == entry.registration) &&
-                now.isBefore(entry.at.add(lateWindow)) &&
-                now.isBefore(entry.event.add(elapsedEventWindow)))
+            !entry.expiredTodo(now) &&
+                (!entry.at.isBefore(now) ||
+                    (recoverRecent ||
+                            registered[entry.id] == entry.registration) &&
+                        now.isBefore(entry.at.add(lateWindow)) &&
+                        now.isBefore(entry.event.add(elapsedEventWindow))))
           entry.id: entry,
     };
     final cancel = registered.keys

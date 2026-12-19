@@ -33,6 +33,115 @@ void main() {
   final context = AiContext(now, null);
 
   test(
+    'normalized midnight survives preview, write, edit, delete and re-add',
+    () async {
+      final db = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final service = AiImportService(db);
+      final repo = DriftLocalItemRepository(db);
+      final batch = parseAiBatch(
+        """
+    {"items":[
+      {"kind":"待办","action":"新增","title":"报告","date":"2027/12/31","start":"24:00","evidence":"报告"},
+      {"kind":"Schedule","action":"create","title":"实验","date":"2028-2-29","start":"8:30","end":"24:00","evidence":"实验"}
+    ]}""",
+        context,
+        sourceText: '报告 2027/12/31 24:00 实验 2028-2-29 8:30-24:00',
+      );
+      expect(batch.rejected, isEmpty);
+      final preview = await service.read(now);
+      final rows = batch.candidates
+          .map((c) => preview.propose(c, {}, intent: c.evidence!))
+          .toList();
+      expect(rows.first.candidate['date'], '2028-01-01');
+      expect(rows.last.candidate['lastDate'], '2028-03-01');
+      expect(rows.every((e) => preview.problem(e) == null), true);
+      expect((await service.apply(rows, preview, now)).written, 2);
+      final items = await repo.listActive();
+      final todo = items.singleWhere((x) => x.title == '报告');
+      expect(todo.startsAtUtcMs, DateTime(2028).millisecondsSinceEpoch);
+      expect(
+        items.singleWhere((x) => x.title == '实验').endsAtUtcMs,
+        DateTime(2028, 3).millisecondsSinceEpoch,
+      );
+      final update = AiSelection(
+        AiCandidate(AiKind.todo, AiAction.update, {'start': '24:00'}),
+        target: todo.id,
+      );
+      expect(
+        (await service.apply([update], await service.read(now), now)).written,
+        1,
+      );
+      expect(
+        (await repo.listActive()).singleWhere((x) => x.id == todo.id).civilDate,
+        '2028-01-02',
+      );
+      expect(
+        await repo.markDeleted(todo.id, now.millisecondsSinceEpoch + 10),
+        true,
+      );
+      expect(
+        (await service.apply(
+          [rows.first],
+          await service.read(now),
+          now,
+        )).written,
+        1,
+      );
+      expect((await repo.listActive()).any((x) => x.id == todo.id), false);
+      expect(
+        (await service.apply(
+          [rows.first],
+          await service.read(now),
+          now,
+        )).duplicates,
+        1,
+      );
+    },
+  );
+
+  test(
+    'manual preview accepts common clocks and rejects invalid or unanchored midnight',
+    () async {
+      final db = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final workspace = await AiImportService(db).read(now);
+      for (final value in [
+        '0:00',
+        '00:00',
+        '8:30',
+        '24:00',
+        '24:01',
+        '25:00',
+        '8:60',
+      ]) {
+        final row = AiSelection(
+          AiCandidate(AiKind.todo, AiAction.add, {
+            'title': '作业',
+            'date': '2027年1月2日',
+            'start': value,
+          }),
+        );
+        expect(
+          workspace.problem(row) == null,
+          ['0:00', '00:00', '8:30', '24:00'].contains(value),
+        );
+      }
+      expect(
+        workspace.problem(
+          AiSelection(
+            AiCandidate(AiKind.todo, AiAction.add, {
+              'title': '作业',
+              'start': '24:00',
+            }),
+          ),
+        ),
+        isNotNull,
+      );
+    },
+  );
+
+  test(
     'mixed roster previews valid rows only, confirms into SQLite and schedules real planner entries',
     () async {
       final db = StudyFlowDatabase(NativeDatabase.memory());

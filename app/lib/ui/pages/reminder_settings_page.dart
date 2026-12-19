@@ -560,7 +560,7 @@ class _ReminderSettingsState extends ConsumerState<ReminderSettingsPage>
               subtitle: Text(
                 '${_status['educationJob'] == true ? '已登记' : '当前无已登记任务'} · '
                 '${_status['educationPending'] == true ? '后台已标记待更新' : '等待标记'}\n'
-                '最近 Job 触发 ${_diagnosticTime('educationJobTriggered')}',
+                '最近 Job 触发 ${_diagnosticTime('educationJobTriggered')} · ${_status['educationOutcome'] ?? '暂无记录'}',
               ),
             ),
             ListTile(

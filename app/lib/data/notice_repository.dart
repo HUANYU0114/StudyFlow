@@ -131,6 +131,9 @@ class NoticeRepository {
     final received = await settings.read(_receivedKey);
     final receipts = await settings.read(_receiptKey);
     return (await list(now)).where((entry) {
+      // Synced scheduled todo receipts are history, never another alarm.
+      // Only the current local plan knows whether this occurrence is active.
+      if (entry.kind == NoticeKind.todo && entry.item != null) return false;
       if (receipts.containsKey(entry.id)) return false;
       final remote =
           origins.containsKey(entry.id) || received.containsKey(entry.id);

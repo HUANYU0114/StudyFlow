@@ -144,7 +144,7 @@ class WindowsReminderRuntime {
       // within the same short Windows lookback as other delayed reminders.
       final scheduled = {
         for (final entry in plan)
-          if (!entry.at.isAfter(now) && now.difference(entry.at).inMinutes < 2)
+          if (!entry.expiredTodo(now) && !entry.at.isAfter(now) && now.difference(entry.at).inMinutes < 2)
             entry.token: ReminderMessage(entry, now),
       };
       final receiptIds = scheduled.values.map((e) => e.receipt.id).toSet();
@@ -174,6 +174,15 @@ class WindowsReminderRuntime {
           .firstOrNull;
       if (selected != null) {
         if (scheduled[selected.id] case final message?) {
+          if (message.entry.kind == ReminderKind.todo) {
+            final current = await buildReminderPlan(database, rules,
+                lookback: const Duration(minutes: 2));
+            if (!current.any((entry) => entry.registration == message.entry.registration &&
+                !entry.expiredTodo(DateTime.now()))) {
+              next = const Duration(seconds: 1);
+              return;
+            }
+          }
           _pendingShown[selected.id] = message;
         }
         final accepted = await _channel.invokeMethod<bool>('post', {

@@ -12,6 +12,9 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false">
+        <provider android:name=".TodoCheckProvider"
+            android:authorities="${applicationId}.todo-check"
+            android:process=":todo_check" android:exported="false" />
         <activity android:name=".EducationActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".StudyWidgetSettings" android:exported="true" android:label="桌面组件设置"/>

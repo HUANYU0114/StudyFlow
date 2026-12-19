@@ -71,6 +71,7 @@ ItemOccurrence baseOccurrence(LocalItem item) {
     lastDay: _readDay(item.endCivilDate),
     start: start,
     end: end,
+    completedAt: item.kind == ItemKind.todo ? item.completions[''] : null,
   );
 }
 

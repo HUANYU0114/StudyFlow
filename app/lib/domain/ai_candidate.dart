@@ -163,6 +163,29 @@ class AiContext {
   });
 }
 
+// Shared by model responses, the edit form, preview and confirmed changes.
+// Keep unresolved midnight intact until a target date is available.
+Map<String, String> _canonicalFields(AiKind kind, Map<String, String> raw) {
+  final result = {
+    for (final field in raw.entries)
+      if (field.value.trim().isNotEmpty)
+        field.key: _normalizeField(field.key, field.value.trim()),
+  };
+  if (!{AiKind.todo, AiKind.schedule, AiKind.exam}.contains(kind)) {
+    return result;
+  }
+  final day = result['date'];
+  for (final clock in ['end', 'start']) {
+    if (result[clock] != '24:00') continue;
+    final key = clock == 'start' ? 'date' : 'lastDate';
+    final base = result[key] ?? day;
+    if (base == null || !LocalItem.isCivilDate(base)) continue;
+    result[key] = civilKey(shiftDay(parseCivilDay(base), 1));
+    result[clock] = '00:00';
+  }
+  return result;
+}
+
 class AiCandidate {
   AiCandidate(
     this.kind,
@@ -173,7 +196,7 @@ class AiCandidate {
     this.reviewReason,
     Iterable<String> clear = const [],
     Iterable<String> uncertain = const [],
-  }) : fields = Map.unmodifiable(fields),
+  }) : fields = Map.unmodifiable(_canonicalFields(kind, fields)),
        uncertain = List.unmodifiable(uncertain),
        clear = Set.unmodifiable(clear);
 
@@ -320,10 +343,25 @@ AiCandidate _parseCandidate(
   String? source,
 ) {
   if (item is! Map<String, dynamic>) throw const FormatException();
-  final kind = AiKind.values.where((x) => x.name == item['kind']).firstOrNull;
-  final action = AiAction.values
-      .where((x) => x.name == item['action'])
+  String? code(Object? input) =>
+      input is String ? input.trim().toLowerCase() : null;
+  final type = code(item['kind']);
+  final kind = AiKind.values
+      .where((x) => x.name == type || x.label == type)
       .firstOrNull;
+  final verb = code(item['action']);
+  final normalized =
+      const {
+        '新增': 'add',
+        '添加': 'add',
+        'create': 'add',
+        '修改': 'update',
+        'edit': 'update',
+        '补充': 'supplement',
+        '取消': 'cancel',
+      }[verb] ??
+      verb;
+  final action = AiAction.values.where((x) => x.name == normalized).firstOrNull;
   if (kind == null) throw const AiFailure('缺少有效类型。请明确是日程、待办、考试还是课程。');
   if (action == null) throw const AiFailure('操作不明确。请注明新增、补充、修改或取消。');
   if (action == AiAction.supplement &&
@@ -489,7 +527,7 @@ ${aiKindFields.entries.map((entry) => '${entry.key.name} ${entry.key.label}: ${e
 例如原文“2027年5月3日 8:30 焊接实训 A101”对应 {"items":[{"kind":"schedule","action":"add","fields":{"title":"焊接实训","date":"2027-05-03","start":"08:30","location":"A101"},"evidence":"2027年5月3日 8:30 焊接实训 A101","uncertain":[]}]}。不得复制示例数据。
 日期用 YYYY-MM-DD、相对当前设备日期 0d/+1d/-1d，或教学周 W3-1（第 3 周星期一）。
 通知中的「明天」若发送日期不明须标不确定，除非用户明确以设备现在为基准。没有唯一学期不写教学周推断。
-时间用 24 小时制 HH:mm；lastDate 只在有明确结束日时填写。待办 date/start 为截止点。
+时间用 24 小时制 HH:mm。原文 24:00 保留 24:00 和原日期，由客户端统一换成次日 00:00，禁止提前改日。lastDate 只在有明确结束日时填写。待办 date/start 为截止点。
 daily/weekly 只表示有证据的每日/每周重复。复杂周次使用 course 的 weeks（1-16、1-15/odd 或 2-16/even）。
 matches 只含有限的已有事项。用类别、日期、语义、历史名称及明确指代匹配。在已知日期不同且材料没有明确改期时不能合并。诸如“我只参加六级”是对“四六级考试”的范围缩小。
 身份明确时返回对应 match。无法唯一确定则省略 match，保留 supplement/update/cancel 意图等用户选择；不得改成 add。明确另一次、新增时用 add 且省略 match。相同通知可输出 supplement 并引用原事项。
@@ -504,6 +542,7 @@ adjustment category 取 change/cancel/makeup，date 原日期，lastDate 目标�
 
 int? aiMinute(String? text) {
   if (text == null) return null;
+  text = _normalizeField('start', text.trim());
   if (!RegExp(r'^([01][0-9]|2[0-3]):[0-5][0-9]$').hasMatch(text)) {
     throw const AiFailure('时刻须为 24 小时制 HH:mm。');
   }

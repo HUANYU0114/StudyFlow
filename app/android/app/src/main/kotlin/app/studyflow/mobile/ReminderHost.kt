@@ -240,8 +240,13 @@ internal object ReminderHost {
 
     private fun exact(context: Context) = Build.VERSION.SDK_INT < 31 || alarm(context).canScheduleExactAlarms()
 
-    private fun expiresAt(item: JSONObject) =
-        minOf(item.optLong("at"), item.optLong("event")) + ALLOWED_LATENESS
+    private fun expiresAt(item: JSONObject): Long {
+        val at = item.optLong("at")
+        val event = item.optLong("event")
+        val normal = minOf(at, event) + ALLOWED_LATENESS
+        if (item.optString("kind") != "todo") return normal
+        return minOf(normal, if (at == event) event + MINUTE_MS else event)
+    }
 
     // All mutation paths run on the Android main looper (receiver, job, channel).
     // A stored token describes intent, not proof of a live AlarmManager record.
@@ -482,7 +487,10 @@ internal object ReminderHost {
         enqueue(context)
     }
 
-    fun receive(context: Context,intent: Intent, recovery: Boolean = false) {
+    private val checkThread = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    fun receive(context: Context, intent: Intent, recovery: Boolean = false,
+                verified: String? = null, hold: (() -> BroadcastReceiver.PendingResult?)? = null) {
         when (intent.action) {
             ALARM -> {
                 val id=intent.data?.lastPathSegment ?: return
@@ -518,6 +526,38 @@ internal object ReminderHost {
                     entries.remove(id)
                     prefs(context).edit().putString("entries", entries.toString()).apply()
                     return
+                }
+                if (item.optString("kind") == "todo") {
+                    val fingerprint = item.optString("registration")
+                    if (verified == null) {
+                        val pending = hold?.invoke()
+                        val app = context.applicationContext
+                        val args = android.os.Bundle().apply {
+                            putLong("revision", item.optLong("todoRevision", -1))
+                            putLong("updated", item.optLong("todoUpdated", -1))
+                            putLong("event", starts)
+                            putString("day", item.optString("day"))
+                        }
+                        checkThread.execute {
+                            val valid = try {
+                                app.contentResolver.call(Uri.parse("content://${app.packageName}.todo-check"),
+                                    "current", item.optString("itemId"), args)?.getBoolean("current")
+                            } catch (_: RuntimeException) { null }
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                try {
+                                    if (valid == true) {
+                                        // Recheck expiry, current registration and delivery history after I/O.
+                                        receive(app, intent, recovery, fingerprint)
+                                    } else {
+                                        alarmOutcome(app, if (valid == null) "retry" else "stale")
+                                        enqueue(app)
+                                    }
+                                } finally { pending?.finish() }
+                            }
+                        }
+                        return
+                    }
+                    if (verified != fingerprint) return
                 }
                 val event=JSONObject().put("kind",item.optString("kind"))
                     .put("itemId",item.optString("itemId")).put("day",item.optString("day"))
@@ -652,6 +692,6 @@ internal object ReminderHost {
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context,intent: Intent) {
-        ReminderHost.receive(context,intent)
+        ReminderHost.receive(context,intent, hold = { goAsync() })
     }
 }

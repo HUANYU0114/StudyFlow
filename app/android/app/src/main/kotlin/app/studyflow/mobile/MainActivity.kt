@@ -48,6 +48,7 @@ class MainActivity : FlutterActivity() {
         reminderChannel = ReminderHost.bind(this,messenger,this)
         SyncJobHost.reminderUi = reminderChannel
         educationScheduleChannel = MethodChannel(messenger, "app.studyflow.mobile/education-schedule")
+        EducationSchedule.bridge = educationScheduleChannel
         educationScheduleChannel?.setMethodCallHandler { call, reply ->
             if (call.method != "reconcile") {
                 reply.notImplemented()
@@ -179,6 +180,10 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         releaseLinks?.setMethodCallHandler(null)
         releaseLinks = null
+        if (EducationSchedule.bridge === educationScheduleChannel) {
+            EducationSchedule.bridge = null
+            EducationSchedule.updateRunning = false
+        }
         educationScheduleChannel?.setMethodCallHandler(null)
         educationScheduleChannel = null
         SyncJobHost.reminderUi = null

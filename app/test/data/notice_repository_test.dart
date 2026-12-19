@@ -127,6 +127,31 @@ void main() {
   });
 
   test(
+    'synced todo receipts remain history without firing as a second alarm',
+    () async {
+      final db = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final notices = NoticeRepository(db);
+      await notices.mergeReceived([
+        BusinessNotice.event(
+          kind: NoticeKind.todo,
+          type: 'scheduled',
+          identity: 'old',
+          change: 1,
+          title: '过期待办',
+          now: now,
+          item: 'old',
+          day: '2026-01-01',
+        ),
+      ], now);
+      expect(await notices.list(now), hasLength(1));
+      expect(
+        await notices.listForDelivery(now, ReminderRules(enabled: true)),
+        isEmpty,
+      );
+    },
+  );
+  test(
     'remote delivery categories are independent of local delivery',
     () async {
       final db = StudyFlowDatabase(NativeDatabase.memory());
