@@ -1,6 +1,6 @@
 # 学序 StudyFlow
 
-学序是一款面向学生的学业日程工具，在 Android 和 Windows 上管理课程、考试、待办与成绩。数据默认存放在本地，两端可以各自使用，也可以通过已有的 WebDAV 服务加密同步。当前正式版为 **v0.11.0**，应用内版本为 **0.11.0+11001**。
+学序是一款面向学生的学业日程工具，在 Android 和 Windows 上管理课程、考试、待办与成绩。数据默认存放在本地，两端可以各自使用，也可以通过已有的 WebDAV 服务加密同步。当前正式版为 **v0.11.1**，应用内版本为 **0.11.1+11002**。
 
 ## 功能与平台
 
@@ -26,7 +26,7 @@
 
 ## 安装与使用
 
-[Android ARM64 APK](https://github.com/HUANYU0114/StudyFlow/releases/download/v0.11.0/StudyFlow-Android-arm64-0.11.0%2B11001.apk) · [Windows x64 安装程序](https://github.com/HUANYU0114/StudyFlow/releases/download/v0.11.0/StudyFlow-Windows-x64-0.11.0%2B11001-Setup.exe) · [SHA-256 校验文件](https://github.com/HUANYU0114/StudyFlow/releases/download/v0.11.0/SHA256SUMS.txt) · [发行说明](https://github.com/HUANYU0114/StudyFlow/releases/tag/v0.11.0)
+[Android ARM64 APK](https://github.com/HUANYU0114/StudyFlow/releases/download/v0.11.1/StudyFlow-Android-arm64-0.11.1%2B11002.apk) · [Windows x64 安装程序](https://github.com/HUANYU0114/StudyFlow/releases/download/v0.11.1/StudyFlow-Windows-x64-0.11.1%2B11002-Setup.exe) · [SHA-256 校验文件](https://github.com/HUANYU0114/StudyFlow/releases/download/v0.11.1/SHA256SUMS.txt) · [发行说明](https://github.com/HUANYU0114/StudyFlow/releases/tag/v0.11.1)
 
 - Android 公开版沿用 `app.studyflow.publicrelease` 和公开 8011 签名，可直接覆盖升级并保留原有业务数据。私人开发版可独立保留。
 - Windows 从托盘完全退出旧版后运行安装程序。程序更新到当前用户的 `%LOCALAPPDATA%\Programs\StudyFlow`，原有学业数据和旧程序目录会保留。安装程序未做 Authenticode 签名，教务登录需要 Microsoft Edge WebView2 Runtime。
@@ -39,7 +39,7 @@
 
 当前实作面向**西北工业大学**的学校门户与学生教务系统。通过学序设置中的官方登录入口完成学校认证，再按应用内导入或自动更新设置读取课表、考试与已发布成绩。其他学校需要自己的接入实现。学校页面改版、登录失效、校网可达性以及访问限制可能影响使用。若学校要求验证码或二次认证，请在官方页面完成。学序为独立项目，与学校无隶属或授权背书关系。请按学校系统使用规则使用。
 
-8011 业务基线已在 Android 真机验证自动冷启动、手动立即更新和同进程回到前台补更。Android 后台 Job 负责记录任务到期，回到前台后沿用官方页面认证和采集流程。系统可能延迟 Job，学序也会在回前台时按已保存的截止时间判断是否补更。真实异常超时、认证失效后的系统通知栏投递尚未在对应真机异常场景验收。
+Android 到期后会尝试复用仍有效的官方会话读取教务数据。若进程已被回收、设备进入深度休眠或系统限制后台运行，更新可能延迟。回到前台后可补查，需要重新认证时请在学校官方页面完成登录。
 
 Windows 的周期更新在托盘驻留时可按计划尝试通过翱翔门户读取。成功取决于学校会话和访问限制。遇到认证失效或 HTTP 412 等限制时，可打开官方门户重新认证或使用手动导入。对受限请求按已保存的更新时间退避。
 
