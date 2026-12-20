@@ -7,6 +7,35 @@ import 'package:studyflow/data/notice_repository.dart';
 import 'package:studyflow/integrations/education_boundary.dart';
 
 void main() {
+  for (final legacy in [false, true]) {
+    test('verified login clears stale login block, legacy=$legacy', () async {
+      final db = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = EducationUpdateRepository(db, android: true);
+      final now = DateTime(2026, 12, 20, 17);
+      await repo.configure(true, 1);
+      await repo.observed(
+        const EducationPageResult('restricted', stage: '官方登录'),
+        now,
+      );
+      if (legacy) {
+        final store = DeviceNoticeSettings(db);
+        final old = Map<String, dynamic>.of(
+          await store.read('education-update'),
+        )..remove('loginRestriction');
+        await store.write('education-update', old);
+      }
+      await repo.authenticated(now: now);
+      expect((await repo.read()).accessRestricted(now), isTrue);
+      await repo.authenticated(now: now, verifiedOfficialLogin: true);
+      final state = await repo.read();
+      expect(state.blocked, isNull);
+      expect(state.retryNotBefore, isNull);
+      expect(state.lastFailure, isNull);
+      expect(await repo.beginAutomatic(now, immediate: true), isNotNull);
+    });
+  }
+
   test(
     'manual sign-in succeeds during read cooldown without starting a fetch',
     () async {
@@ -16,7 +45,7 @@ void main() {
       final now = DateTime(2026, 12, 20, 17);
       await repo.configure(true, 1);
       await repo.observed(
-        const EducationPageResult('restricted', stage: '官方登录'),
+        const EducationPageResult('restricted', stage: '学期目录'),
         now,
       );
       final retry = (await repo.read()).retryNotBefore;

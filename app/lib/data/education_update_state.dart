@@ -15,6 +15,7 @@ class EducationUpdateState {
     this.lastConnected,
     this.lastFailure,
     this.failureKind,
+    this.loginRestriction,
     this.lastAttempt,
     this.nextDueAt,
     this.retryNotBefore,
@@ -34,6 +35,7 @@ class EducationUpdateState {
         lastConnected: json['lastConnected'] as int?,
         lastFailure: json['lastFailure'] as String?,
         failureKind: json['failureKind'] as String?,
+        loginRestriction: json['loginRestriction'] as bool?,
         lastAttempt: json['lastAttempt'] as int?,
         nextDueAt: json['nextDueAt'] as int?,
         retryNotBefore: json['retryNotBefore'] as int?,
@@ -50,6 +52,8 @@ class EducationUpdateState {
   final int? lastConnected;
   final String? lastFailure;
   final String? failureKind;
+  // Older builds did not distinguish a login timeout from a rejected read.
+  final bool? loginRestriction;
   final int? lastAttempt;
   final int? nextDueAt;
   final int? retryNotBefore;
@@ -108,6 +112,7 @@ class EducationUpdateState {
     'lastConnected': lastConnected,
     'lastFailure': lastFailure,
     'failureKind': failureKind,
+    if (failureKind == 'restricted') 'loginRestriction': loginRestriction,
     'lastAttempt': lastAttempt,
     'nextDueAt': nextDueAt,
     'retryNotBefore': retryNotBefore,
@@ -309,9 +314,12 @@ class EducationUpdateRepository {
     bool verifiedOfficialLogin = false,
   }) => database.transaction(() async {
     final current = await initializeSchedule();
+    final loginOnly =
+        current.loginRestriction ??
+        (current.lastFailure == '学校页面限制了访问' && !current.inFlight);
     if (current.blocked == 'restricted' &&
         (!verifiedOfficialLogin ||
-            current.accessRestricted(now ?? DateTime.now()))) {
+            (!loginOnly && current.accessRestricted(now ?? DateTime.now())))) {
       // Record a verified sign-in independently of the data-read cooldown.
       if (verifiedOfficialLogin) {
         await _patch(current, {
@@ -398,6 +406,7 @@ class EducationUpdateRepository {
         await _patch(current, {
           'lastFailure': result.message,
           'failureKind': type,
+          if (type == 'restricted') 'loginRestriction': result.stage == '官方登录',
           'blocked': blocked,
           if (type == 'restricted')
             'retryNotBefore': _deadline(current, now.millisecondsSinceEpoch),
