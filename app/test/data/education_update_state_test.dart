@@ -8,6 +8,29 @@ import 'package:studyflow/integrations/education_boundary.dart';
 
 void main() {
   test(
+    'manual sign-in succeeds during read cooldown without starting a fetch',
+    () async {
+      final db = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = EducationUpdateRepository(db, android: true);
+      final now = DateTime(2026, 12, 20, 17);
+      await repo.configure(true, 1);
+      await repo.observed(
+        const EducationPageResult('restricted', stage: '官方登录'),
+        now,
+      );
+      final retry = (await repo.read()).retryNotBefore;
+      final signedIn = now.add(const Duration(minutes: 1));
+      await repo.authenticated(now: signedIn, verifiedOfficialLogin: true);
+      final state = await repo.read();
+      expect(state.authenticatedOnce, isTrue);
+      expect(state.lastConnected, signedIn.millisecondsSinceEpoch);
+      expect(state.retryNotBefore, retry);
+      expect(await repo.beginAutomatic(signedIn, immediate: true), isNull);
+    },
+  );
+
+  test(
     'Android keeps the eligible job timestamp during a delayed retry',
     () async {
       final db = StudyFlowDatabase(NativeDatabase.memory());

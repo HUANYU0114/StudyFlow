@@ -30,6 +30,10 @@ internal const val educationSso = "https://jwxt.nwpu.edu.cn/student/sso-login"
 internal fun schoolSource(uri: Uri): Boolean = uri.scheme == "https" &&
     uri.host == educationSchool && uri.userInfo == null && uri.port in setOf(-1, 443)
 
+internal fun isSsoTransition(request: WebResourceRequest, response: WebResourceResponse): Boolean =
+    response.statusCode == 412 && request.url.toString() == educationSso &&
+        response.responseHeaders?.keys?.any { it.equals("Retry-After", true) } != true
+
 // The official SSO document can finish navigating to student/home itself.
 // Observe that one navigation only. No reload or scripted interaction.
 internal class SsoObservation(private val expired: () -> Unit) {
@@ -39,8 +43,7 @@ internal class SsoObservation(private val expired: () -> Unit) {
         private set
 
     fun observe(request: WebResourceRequest, response: WebResourceResponse): Boolean {
-        if (waiting || response.statusCode != 412 || request.url.toString() != educationSso ||
-            response.responseHeaders?.keys?.any { it.equals("Retry-After", true) } == true) return false
+        if (waiting || !isSsoTransition(request, response)) return false
         waiting = true
         handler.postDelayed(deadline, 5000)
         return true

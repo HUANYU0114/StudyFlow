@@ -54,7 +54,7 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
     final state = await _updates.read();
     if (!mounted) return true;
     if (!state.accessRestricted(DateTime.now())) return false;
-    setState(() => _status = '学校限制了访问，本次已停止，请等到下次可更新时再试。');
+    setState(() => _status = '教务读取暂缓，稍后可重试。仍可重新登录。');
     return true;
   }
 
@@ -192,7 +192,6 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
   }
 
   Future<void> _login() => _run(() async {
-    if (await _restricted()) return;
     final login = await _education.officialLogin();
     if (Platform.isAndroid && login == 'restricted') {
       const failure = EducationPageResult('restricted', stage: '官方登录');

@@ -312,6 +312,13 @@ class EducationUpdateRepository {
     if (current.blocked == 'restricted' &&
         (!verifiedOfficialLogin ||
             current.accessRestricted(now ?? DateTime.now()))) {
+      // Record a verified sign-in independently of the data-read cooldown.
+      if (verifiedOfficialLogin) {
+        await _patch(current, {
+          'authenticatedOnce': true,
+          'lastConnected': (now ?? DateTime.now()).millisecondsSinceEpoch,
+        });
+      }
       return;
     }
     final recovered =

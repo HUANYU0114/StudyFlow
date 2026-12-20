@@ -117,11 +117,13 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage>
     try {
       _studentPageAt = null;
       final android = defaultTargetPlatform == TargetPlatform.android;
-      if (android && (await _updates.read()).accessRestricted(DateTime.now())) {
+      if (android &&
+          direct &&
+          (await _updates.read()).accessRestricted(DateTime.now())) {
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('学校限制了访问，请等到下次可更新时再试。')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('教务读取暂缓，可点“重新登录”进入官方认证。')),
+          );
         }
         return;
       }
@@ -235,7 +237,9 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage>
                           ? '需要重新登录'
                           : '学校暂时限制访问'),
                 ),
-                trailing: state.blocked == 'authentication'
+                trailing:
+                    state.blocked == 'authentication' ||
+                        state.blocked == 'restricted'
                     ? TextButton(
                         onPressed: _busy
                             ? null
@@ -435,7 +439,7 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage>
                           leading: const Icon(Icons.school_outlined),
                           title: Text(switch (state.blocked) {
                             'authentication' => '需要重新认证',
-                            'restricted' => '学校页面限制了访问',
+                            'restricted' => '教务读取暂缓，可重新登录',
                             _ when state.lastConnected != null => '已连接教务',
                             _ => '尚未确认教务连接',
                           }),

@@ -45,12 +45,12 @@ class EducationActivity : Activity() {
     private var qqLaunched = false
     private var qqBackgrounded = false
     private var triedSso = false
-    private val sso = SsoObservation { restricted() }
+    // Interactive authentication can outlive the background reader deadline.
+    // Never schedule a timer that finishes a user-owned login window.
 
     private fun restricted() {
         if (isFinishing || isDestroyed) return
         status = "restricted"
-        sso.clear()
         browser.stopLoading()
         finish()
     }
@@ -127,7 +127,6 @@ class EducationActivity : Activity() {
     }
 
     override fun finish() {
-        sso.clear()
         if (roomScript != null) { super.finish(); return }
         if (status == "restricted") setResult(RESULT_CANCELED, Intent().putExtra("restricted", true))
         super.finish()
@@ -304,7 +303,7 @@ class EducationActivity : Activity() {
                     return
                 }
                 if (!request.isForMainFrame) return
-                if (main && triedSso && sso.observe(request, response)) return
+                if (main && triedSso && isSsoTransition(request, response)) return
                 if (main && response.statusCode in setOf(403, 412, 429)) {
                     restricted()
                     return
@@ -351,8 +350,7 @@ class EducationActivity : Activity() {
                     } else if (portal && !triedSso && recognized == "\"waiting\"") {
                         openEducation()
                     } else if (schoolSource(uri) && uri.path.orEmpty().startsWith("/student/") &&
-                        !isLogin(uri) && recognized == "\"ready\"" && (!sso.waiting || uri.path == "/student/home")) {
-                        sso.clear()
+                        !isLogin(uri) && recognized == "\"ready\"") {
                         status = "ready"
                         if (qqLaunched) qqState = "已识别到教务学生页面"
                         setResult(RESULT_OK)
@@ -416,7 +414,6 @@ class EducationActivity : Activity() {
     }
 
     override fun onDestroy() {
-        sso.clear()
         popups.values.toList().forEach { it.dismiss() }
         (browser.parent as? ViewGroup)?.removeView(browser)
         browser.destroy()
