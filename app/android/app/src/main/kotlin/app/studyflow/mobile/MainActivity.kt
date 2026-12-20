@@ -8,6 +8,12 @@ import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
     private val educationReader by lazy { EducationReader(this) }
+    private var prepareEducation = false
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && prepareEducation) educationReader.prepareRenderer()
+    }
     private var educationScheduleChannel: MethodChannel? = null
     private var reminderChannel: MethodChannel? = null
     private var widgetChannel: MethodChannel? = null
@@ -55,6 +61,9 @@ class MainActivity : FlutterActivity() {
             } else {
                 try {
                     EducationSchedule.updateRunning = call.argument<Boolean>("running") == true
+                    prepareEducation = call.argument<Number>("eligible") != null &&
+                        !EducationSchedule.updateRunning
+                    if (prepareEducation) educationReader.prepareRenderer()
                     EducationSchedule.reconcile(this, call.argument<Number>("due")?.toLong(), call.argument<Number>("eligible")?.toLong())
                     reply.success(null)
                 } catch (_: RuntimeException) {
@@ -145,6 +154,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        educationReader.releaseBlank()
         EducationSchedule.mainVisible = false
         super.onStop()
     }

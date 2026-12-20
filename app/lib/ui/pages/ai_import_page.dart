@@ -26,6 +26,7 @@ class AiImportPage extends ConsumerStatefulWidget {
 }
 
 class _AiImportPageState extends ConsumerState<AiImportPage> {
+  final _scroll = ScrollController();
   final _text = TextEditingController();
   final _instruction = TextEditingController();
   final _images = <Uint8List>[];
@@ -77,6 +78,7 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
       aiImageChannel.setMethodCallHandler(null);
       _listenToDrop(false);
     }
+    _scroll.dispose();
     _text.dispose();
     _instruction.dispose();
     super.dispose();
@@ -97,7 +99,10 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
     } catch (_) {
       _status = '操作失败，当前输入和候选仍保留。';
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_status != null && _scroll.hasClients) _scroll.jumpTo(0);
+      }
     }
   }
 
@@ -126,7 +131,7 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
     final settings = await ref.read(aiSettingsStoreProvider).read();
     if (settings == null) throw const AiFailure('请先在 AI 服务中配置，或使用手动录入。');
     if (!mounted) return;
-    final workspace = await _service.read(widget.clock(), term: _term);
+    var workspace = await _service.read(widget.clock(), term: _term);
     if (!mounted) return;
     final recalled = workspace.recall(
       '${_text.text} ${_instruction.text}',
@@ -165,6 +170,12 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
       if (consent == 'matches')
         for (final (i, item) in recalled.indexed) 'm${i + 1}': item,
     };
+    workspace = AiImportWorkspace(
+      workspace.snapshot,
+      workspace.items,
+      AiContext(widget.clock(), workspace.context.term),
+      workspace.aliases,
+    );
     final provider = ref.read(aiProvider);
     final recognition = AiCancellation();
     setState(() => _recognition = recognition);
@@ -378,7 +389,14 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
               const Text('所选事项会写入日历或学业记录，并按已有设置同步。'),
               for (final entry in selections)
                 Text(
-                  '${_actionLabel(entry.candidate)} · ${entry.candidate.kind.label}',
+                  [
+                    _actionLabel(entry.candidate),
+                    entry.candidate.kind.label,
+                    entry.candidate['date'],
+                    entry.candidate['start'],
+                    entry.candidate['lastDate'],
+                    entry.candidate['end'],
+                  ].nonNulls.join(' · '),
                 ),
               for (final warning in warnings)
                 Padding(
@@ -439,7 +457,13 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
   void _delete(int index) {
     setState(() {
       _drafts.removeAt(index);
-      _selected.clear();
+      final remaining = [
+        for (final i in _selected)
+          if (i != index) i > index ? i - 1 : i,
+      ];
+      _selected
+        ..clear()
+        ..addAll(remaining);
     });
   }
 
@@ -476,6 +500,7 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1140),
           child: ListView(
+            controller: _scroll,
             padding: const EdgeInsets.all(16),
             children: [
               if (_recognition case final recognition?)
@@ -694,9 +719,44 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
     child: const Padding(padding: EdgeInsets.all(12), child: Text('手动录入／排程')),
   );
 
+  void _selectReady(AiImportWorkspace workspace) {
+    final ready = {..._selected};
+    for (final (i, entry) in _drafts.indexed) {
+      if (ready.contains(i) ||
+          entry.candidate.action != AiAction.add ||
+          workspace.problem(entry) != null) {
+        continue;
+      }
+      if (workspace.warnings(entry, [
+        for (final index in ready) _drafts[index],
+      ]).isEmpty) {
+        ready.add(i);
+      }
+    }
+    setState(() {
+      _status = '已勾选 ${ready.length - _selected.length} 条新增事项，冲突、变更和待核对项请单独选择。';
+      _selected.addAll(ready);
+    });
+  }
+
   List<Widget> _preview() {
     final workspace = _workspace!;
     return [
+      if (_drafts.length > 1)
+        Wrap(
+          children: [
+            TextButton(
+              onPressed: _busy ? null : () => _selectReady(workspace),
+              child: const Text('勾选无警告新增项'),
+            ),
+            TextButton(
+              onPressed: _busy || _selected.isEmpty
+                  ? null
+                  : () => setState(_selected.clear),
+              child: const Text('清空选择'),
+            ),
+          ],
+        ),
       Text('按设备时区 $_zone 显示。请勾选要导入的事项，待核对的内容可以稍后补充。'),
       if (_rejected.isNotEmpty)
         ExpansionTile(
@@ -809,6 +869,16 @@ class _AiImportPageState extends ConsumerState<AiImportPage> {
             ))
               Text(
                 '${candidate.kind == AiKind.todo && field.key == "start" ? "截止时刻" : aiFields[field.key]} · ${field.value}',
+              ),
+            if (candidate.action == AiAction.add &&
+                candidate['start'] != null &&
+                {
+                  AiKind.schedule,
+                  AiKind.exam,
+                  AiKind.todo,
+                }.contains(candidate.kind))
+              Text(
+                '提前 30 分钟提醒${candidate.kind == AiKind.todo ? '' : ' · 未注明时长时默认 60 分钟，可编辑'}',
               ),
             if (missing.isNotEmpty) Text(missing.join(' · ')),
 
@@ -943,6 +1013,92 @@ class _CandidateEditorState extends State<_CandidateEditor> {
     target: _target,
   );
 
+  static const _dates = {
+    'date',
+    'lastDate',
+    'previousDate',
+    'until',
+    'firstWeek',
+  };
+  bool _picker(String key) =>
+      _dates.contains(key) || key == 'start' || key == 'end';
+
+  void _change(String key, String value) {
+    setState(() {
+      if (_action == AiAction.add &&
+          {
+            AiKind.schedule,
+            AiKind.exam,
+          }.contains(widget.initial.candidate.kind) &&
+          (key == 'date' || key == 'start') &&
+          value.isNotEmpty) {
+        final day = _fields['date']!.text;
+        final last = _fields['lastDate']!.text;
+        final before = DateTime.tryParse('${day}T${_fields['start']!.text}Z');
+        final after = DateTime.tryParse(
+          '${last.isEmpty ? day : last}T${_fields['end']!.text}Z',
+        );
+        final next = DateTime.tryParse(
+          "${key == 'date' ? value : day}T${key == 'start' ? value : _fields['start']!.text}Z",
+        );
+        if (before != null &&
+            after != null &&
+            after.isAfter(before) &&
+            next != null) {
+          final finish = next.add(after.difference(before));
+          _fields['end']!.text = aiClock(finish);
+          _fields['lastDate']!.text = civilKey(finish) == civilKey(next)
+              ? ''
+              : civilKey(finish);
+        }
+      }
+      _fields[key]!.text = value;
+      if (key == 'previousDate' ||
+          key == 'date' && widget.initial.candidate.kind == AiKind.adjustment) {
+        _target = null;
+      }
+      if (key == 'end' && widget.initial.candidate.kind != AiKind.task) {
+        _fields['duration']?.clear();
+        if (value == '24:00') _fields['lastDate']?.clear();
+      }
+      _problem = null;
+    });
+  }
+
+  Future<void> _pickValue(String key) async {
+    final now = widget.workspace.context.now;
+    final raw = _fields[key]!.text;
+    if (_dates.contains(key)) {
+      final initial =
+          DateTime.tryParse(raw) ??
+          DateTime.tryParse(_fields['date']?.text ?? '') ??
+          now;
+      final date = await showDatePicker(
+        context: context,
+        initialDate: initial.year >= 1900 && initial.year <= 2200
+            ? initial
+            : now,
+        firstDate: DateTime(1900),
+        lastDate: DateTime(2200, 12, 31),
+        currentDate: now,
+      );
+      if (mounted && date != null) _change(key, civilKey(civilDay(date)));
+    } else {
+      final time = DateTime.tryParse('2000-01-01T$raw') ?? now;
+      final chosen = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay.fromDateTime(time),
+        builder: (ctx, child) => MediaQuery(
+          data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+          child: child!,
+        ),
+      );
+      if (mounted && chosen != null) {
+        _change(key, aiClock(DateTime(2000, 1, 1, chosen.hour, chosen.minute)));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final kind = widget.initial.candidate.kind;
@@ -991,7 +1147,7 @@ class _CandidateEditorState extends State<_CandidateEditor> {
                   ],
                   onChanged: (value) => setState(() {
                     _action = value!;
-                    _target = null;
+                    if (_action == AiAction.add) _target = null;
                   }),
                 ),
               if (_action == AiAction.update &&
@@ -1064,35 +1220,72 @@ class _CandidateEditorState extends State<_CandidateEditor> {
               for (final field in _fields.entries)
                 TextField(
                   controller: field.value,
+                  readOnly: _picker(field.key),
+                  onTap: _picker(field.key)
+                      ? () => _pickValue(field.key)
+                      : null,
+                  maxLines: field.key == 'notes' ? 4 : 1,
+                  keyboardType: field.key == 'duration'
+                      ? TextInputType.number
+                      : null,
                   enabled:
                       !(_action == AiAction.update &&
                           _cleared.contains(field.key)),
                   maxLength: field.key == 'periods' ? 2000 : 500,
-                  onChanged:
-                      (field.key == 'date' && kind == AiKind.adjustment ||
-                          field.key == 'previousDate')
-                      ? (_) => setState(() => _target = null)
+                  onChanged: field.key == 'duration' && kind != AiKind.task
+                      ? (value) {
+                          if (value.isNotEmpty) {
+                            setState(() {
+                              _fields['end']?.clear();
+                              _fields['lastDate']?.clear();
+                            });
+                          }
+                        }
                       : null,
                   decoration: InputDecoration(
+                    suffixIcon: _picker(field.key)
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (field.value.text.isNotEmpty)
+                                IconButton(
+                                  tooltip: '清除',
+                                  onPressed: () => _change(field.key, ''),
+                                  icon: const Icon(Icons.clear),
+                                ),
+                              if (field.key == 'end')
+                                TextButton(
+                                  onPressed: () => _change('end', '24:00'),
+                                  child: const Text('24:00'),
+                                ),
+                              IconButton(
+                                tooltip: _dates.contains(field.key)
+                                    ? '选择日期'
+                                    : '选择时刻',
+                                onPressed: () => _pickValue(field.key),
+                                icon: Icon(
+                                  _dates.contains(field.key)
+                                      ? Icons.calendar_today
+                                      : Icons.schedule,
+                                ),
+                              ),
+                            ],
+                          )
+                        : null,
                     labelText: field.key == 'start' && kind == AiKind.todo
                         ? '截止时刻'
                         : aiFields[field.key],
                     counterText: '',
-                    hintText:
-                        const {
-                          'date',
-                          'lastDate',
-                          'previousDate',
-                          'until',
-                          'firstWeek',
-                        }.contains(field.key)
-                        ? 'YYYY-MM-DD'
-                        : {'start', 'end'}.contains(field.key)
-                        ? '08:30'
+                    hintText: _dates.contains(field.key)
+                        ? '选择日期'
+                        : _picker(field.key)
+                        ? '选择时刻'
                         : null,
                     helperText:
                         widget.initial.candidate.uncertain.contains(field.key)
-                        ? '材料中不明确，可留空表示未知'
+                        ? '请核对材料，非必填信息可留空'
+                        : field.key == 'duration' && kind != AiKind.task
+                        ? '输入分钟数可重新计算结束时间'
                         : null,
                   ),
                 ),

@@ -45,6 +45,15 @@ class EducationActivity : Activity() {
     private var qqLaunched = false
     private var qqBackgrounded = false
     private var triedSso = false
+    private val sso = SsoObservation { restricted() }
+
+    private fun restricted() {
+        if (isFinishing || isDestroyed) return
+        status = "restricted"
+        sso.clear()
+        browser.stopLoading()
+        finish()
+    }
     private val direct by lazy { intent.getBooleanExtra("openOfficial", false) }
     private val restrictedViews = mutableSetOf<WebView>()
 
@@ -118,6 +127,7 @@ class EducationActivity : Activity() {
     }
 
     override fun finish() {
+        sso.clear()
         if (roomScript != null) { super.finish(); return }
         if (status == "restricted") setResult(RESULT_CANCELED, Intent().putExtra("restricted", true))
         super.finish()
@@ -125,7 +135,6 @@ class EducationActivity : Activity() {
 
     private fun openEducation() {
         triedSso = true
-        educationTrace("manual", "portal ready · enter SSO")
         browser.loadUrl(educationSso)
     }
 
@@ -199,7 +208,6 @@ class EducationActivity : Activity() {
         if (direct) {
             browser.loadUrl("https://$educationSchool/student/home")
         } else {
-            educationTrace("manual", "open portal")
             browser.loadUrl(educationPortal)
         }
     }
@@ -227,7 +235,7 @@ class EducationActivity : Activity() {
         }
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (roomScript != null && isFinishing) return true
+                if (isFinishing || isDestroyed) return true
                 val uri = request.url
                 if (uri.scheme in setOf("mqq", "mqqapi", "intent")) {
                     val source = view.url?.let(Uri::parse)
@@ -255,6 +263,7 @@ class EducationActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
+                if (isFinishing || isDestroyed) return
                 val uri = Uri.parse(url)
                 roomBlankSince = 0L
                 if (uri.host == roomHost) enteredRoom = true
@@ -295,6 +304,11 @@ class EducationActivity : Activity() {
                     return
                 }
                 if (!request.isForMainFrame) return
+                if (main && triedSso && sso.observe(request, response)) return
+                if (main && response.statusCode in setOf(403, 412, 429)) {
+                    restricted()
+                    return
+                }
                 restrictedViews.add(view)
                 if (!main) return
                 status = when (response.statusCode) {
@@ -327,15 +341,18 @@ class EducationActivity : Activity() {
                     return
                 }
                 if (!trusted(uri)) return
-                if (main && educationPortalReady(uri) && !triedSso) {
-                    openEducation()
-                    return
-                }
-                if (!schoolSource(uri) || !uri.path.orEmpty().startsWith("/student/") || isLogin(uri)) return
+                val portal = main && educationPortalReady(uri) && !triedSso
+                if (!portal && !schoolSource(uri)) return
                 val started = navigation
                 view.evaluateJavascript(educationPageState) { recognized ->
-                    if (!isFinishing && navigation == started && view.url == url && recognized == "\"ready\"") {
-                        educationTrace("manual", "student page ready")
+                    if (isFinishing || isDestroyed || navigation != started || view.url != url) return@evaluateJavascript
+                    if (recognized == "\"restricted\"") {
+                        restricted()
+                    } else if (portal && !triedSso && recognized == "\"waiting\"") {
+                        openEducation()
+                    } else if (schoolSource(uri) && uri.path.orEmpty().startsWith("/student/") &&
+                        !isLogin(uri) && recognized == "\"ready\"" && (!sso.waiting || uri.path == "/student/home")) {
+                        sso.clear()
                         status = "ready"
                         if (qqLaunched) qqState = "已识别到教务学生页面"
                         setResult(RESULT_OK)
@@ -399,6 +416,7 @@ class EducationActivity : Activity() {
     }
 
     override fun onDestroy() {
+        sso.clear()
         popups.values.toList().forEach { it.dismiss() }
         (browser.parent as? ViewGroup)?.removeView(browser)
         browser.destroy()

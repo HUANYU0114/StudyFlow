@@ -154,6 +154,10 @@ class EducationReadSession {
   final bool runtimeOwnsCancellation;
   final bool backgroundWindows;
   bool _navigated = false;
+  bool _studentPageVerified = false;
+
+  // One action only. A verified student page is not a successful data read.
+  void studentPageVerified() => _studentPageVerified = true;
   EducationPageResult? _interrupted;
   String? diagnostic;
 
@@ -168,7 +172,7 @@ class EducationReadSession {
     if (cancelled()) return const EducationPageResult('cancelled', stage: '导航');
     if (_interrupted case final result?) return result;
 
-    final startFromPortal = !_navigated;
+    final startFromPortal = !_navigated && !_studentPageVerified;
     var result = await read(startFromPortal, () => _navigated = true);
     if (cancelled()) return const EducationPageResult('cancelled', stage: '导航');
     if (result.needsLogin && !result.requiresManualAuthentication) {
@@ -203,8 +207,10 @@ class EducationBoundary {
 
   Future<bool> authenticate() async => await officialLogin() == 'ready';
 
-  Future<bool> openOfficial() async =>
-      await _session.invokeMethod<String>('openOfficial') == 'ready';
+  Future<String> officialPageStatus() async =>
+      await _session.invokeMethod<String>('openOfficial') ?? 'cancelled';
+
+  Future<bool> openOfficial() async => await officialPageStatus() == 'ready';
 
   Future<void> signOut() => _session.invokeMethod<void>('signOut');
   Future<void> cancelOfficialLogin() =>

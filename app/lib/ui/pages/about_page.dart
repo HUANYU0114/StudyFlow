@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,7 +19,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
 
   @override
   Widget build(BuildContext context) {
-    final developerMode = ref.watch(developerModeProvider);
+    final developerMode = kDebugMode && ref.watch(developerModeProvider);
     final updates = ref.watch(releaseUpdatesProvider);
     final latest = updates.latest;
     final update = updates.update;
@@ -66,14 +67,17 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                       subtitle: Text(
                         '当前版本 ${version.first} · 构建号 ${version.length > 1 ? version.last : "未知"}',
                       ),
-                      onTap: () {
-                        if (developerMode || ++_versionTaps < 7) return;
-                        _versionTaps = 0;
-                        ref.read(developerModeProvider.notifier).state = true;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('开发者模式已开启')),
-                        );
-                      },
+                      onTap: !kDebugMode
+                          ? null
+                          : () {
+                              if (developerMode || ++_versionTaps < 7) return;
+                              _versionTaps = 0;
+                              ref.read(developerModeProvider.notifier).state =
+                                  true;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('开发者模式已开启')),
+                              );
+                            },
                     ),
                     ExpansionTile(
                       title: const Text('版本详情'),

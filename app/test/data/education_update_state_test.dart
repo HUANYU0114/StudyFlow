@@ -8,6 +8,57 @@ import 'package:studyflow/integrations/education_boundary.dart';
 
 void main() {
   test(
+    'Android keeps the eligible job timestamp during a delayed retry',
+    () async {
+      final db = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repo = EducationUpdateRepository(db, android: true);
+      final now = DateTime(2026, 12, 2, 9);
+      await repo.configure(true, 1);
+      await repo.authenticated();
+      await repo.beginAutomatic(now);
+      await repo.observed(
+        const EducationPageResult('timeout', stage: '导航'),
+        now,
+      );
+      await repo.finishAttempt(now, now, false, ['超时']);
+      final delayed = (await repo.read()).eligibleAt;
+      expect(delayed, greaterThan(0));
+      final due = DateTime.fromMillisecondsSinceEpoch(delayed);
+      expect(await repo.beginAutomatic(due), isNotNull);
+      expect((await repo.read()).eligibleAt, delayed);
+      await repo.imported(due);
+      expect((await repo.read()).retryNotBefore, isNull);
+    },
+  );
+
+  test('Android blocks background reads after a definitive denial', () async {
+    final db = StudyFlowDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final repo = EducationUpdateRepository(db, android: true);
+    final now = DateTime(2026, 12, 2, 9);
+    await repo.configure(true, 1);
+    await repo.authenticated();
+    await repo.beginAutomatic(now);
+    await repo.observed(
+      const EducationPageResult('restricted', stage: '导航'),
+      now,
+    );
+    await repo.finishAttempt(now, now, false, ['受限'], notifyFailure: true);
+    await repo.authenticated(now: now, verifiedOfficialLogin: true);
+    expect((await repo.read()).canSchedule, isFalse);
+    expect(await repo.beginAutomatic(now, immediate: true), isNull);
+    final later = now.add(const Duration(hours: 4));
+    expect(await repo.beginAutomatic(later), isNull);
+    expect(
+      (await NoticeRepository(db).list(later)).single.title,
+      contains('已暂停'),
+    );
+    expect(await repo.beginAutomatic(later, immediate: true), isNotNull);
+    await repo.imported(later);
+    expect((await repo.read()).canSchedule, isTrue);
+  });
+  test(
     'periodic settings and school response state are local and conservative',
     () async {
       final db = StudyFlowDatabase(NativeDatabase.memory());

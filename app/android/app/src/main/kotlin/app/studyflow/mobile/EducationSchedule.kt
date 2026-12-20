@@ -58,11 +58,21 @@ internal object EducationSchedule {
         if (eligible < 0L || state.contains("pending")) return
         val jobs = scheduler(context)
         if (replace) jobs.cancel(JOB)
-        if (jobs.getPendingJob(JOB) != null) return
-        val data = PersistableBundle().apply { putLong("eligible", eligible) }
+        val existing = jobs.getPendingJob(JOB)
+        // Replace an older latency-only registration once, without moving
+        // the due time. Never replace a running or already due job.
+        val delay = (eligible - System.currentTimeMillis()).coerceAtLeast(0L)
+        if (existing != null && (delay == 0L || existing.extras.getBoolean("dueDeadline", false))) return
+        val data = PersistableBundle().apply {
+            putLong("eligible", eligible)
+            putBoolean("dueDeadline", true)
+        }
         val job = JobInfo.Builder(JOB, ComponentName(context, SyncJobService::class.java))
             .setPersisted(true)
-            .setMinimumLatency((eligible - System.currentTimeMillis()).coerceAtLeast(0L))
+            .setMinimumLatency(delay)
+            // Only the local due check gets a batching deadline. READ retains
+            // its network constraint. Doze and system restrictions still apply.
+            .setOverrideDeadline(delay + 120_000L)
             .setExtras(data)
             .build()
         state.edit().putBoolean("registered", jobs.schedule(job) == JobScheduler.RESULT_SUCCESS).apply()

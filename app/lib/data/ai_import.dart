@@ -155,8 +155,23 @@ class AiImportWorkspace {
           .where((item) => newDate != null && item.civilDate == newDate)
           .toList();
       if (same.isNotEmpty || (relevant.isNotEmpty && newDate == null)) {
-        action = AiAction.supplement;
-        target = same.isNotEmpty ? same.singleOrNull : relevant.singleOrNull;
+        final sameClock = same
+            .where(
+              (item) =>
+                  item.startsAtUtcMs != null &&
+                  aiClock(localInstant(item.startsAtUtcMs!)) ==
+                      initial['start'],
+            )
+            .toList();
+        if (same.isEmpty ||
+            initial['start'] == null ||
+            sameClock.isNotEmpty ||
+            same.any((item) => item.startsAtUtcMs == null)) {
+          action = AiAction.supplement;
+          target =
+              sameClock.singleOrNull ??
+              (same.isNotEmpty ? same.singleOrNull : relevant.singleOrNull);
+        }
       }
     } else if (!add &&
         initial.match == null &&
@@ -537,6 +552,23 @@ class AiImportWorkspace {
         if (c['lastDate'] != null) 'lastDate': c.date('lastDate', context)!,
       }, clear: c.clear);
     }
+    if (c['duration'] != null) {
+      final prior = old?.startsAtUtcMs;
+      final date = c.date('date', context) ?? old?.civilDate;
+      if (date == null ||
+          c['start'] == null && prior == null ||
+          c.clear.any({'start', 'end', 'lastDate'}.contains)) {
+        throw const AiFailure('请确认时长对应的日期和开始时刻。');
+      }
+      c = AiCandidate(c.kind, c.action, {
+        ...c.fields,
+        'date': date,
+        'start': c['start'] ?? aiClock(localInstant(prior!)),
+      }, clear: c.clear);
+      if (c['duration'] != null) {
+        throw const AiFailure('请确认时长为1至10080分钟，或仅保留明确的结束时刻。');
+      }
+    }
     if (old != null && c.action == AiAction.supplement) {
       final prevented = {
         'date': old.civilDate,
@@ -641,7 +673,18 @@ class AiImportWorkspace {
         : startMinute == null
         ? null
         : aiWall(date!, startMinute).millisecondsSinceEpoch;
-    final end = !changesTime && originalEnd != null
+    final moveWithDuration =
+        c.action == AiAction.update &&
+        c['start'] != null &&
+        c['end'] == null &&
+        c['lastDate'] == null &&
+        !c.clear.contains('lastDate') &&
+        start != null &&
+        originalStart != null &&
+        originalEnd != null;
+    final end = moveWithDuration
+        ? start + (originalEnd - originalStart)
+        : !changesTime && originalEnd != null
         ? originalEnd
         : endMinute == null
         ? null

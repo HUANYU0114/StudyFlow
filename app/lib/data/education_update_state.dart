@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../domain/business_notice.dart';
 import '../domain/item_timing.dart';
 import '../integrations/education_boundary.dart';
@@ -59,7 +61,11 @@ class EducationUpdateState {
     'collecting',
     'comparing',
   }.contains(phase);
-  bool get canSchedule => automatic && authenticatedOnce && !requiresUserLogin;
+  bool get canSchedule =>
+      automatic &&
+      authenticatedOnce &&
+      !requiresUserLogin &&
+      blocked != 'restricted';
   int get eligibleAt {
     final due = nextDueAt ?? 0;
     final retry = retryNotBefore ?? 0;
@@ -83,6 +89,10 @@ class EducationUpdateState {
 
   bool automaticDue(DateTime now) =>
       canSchedule && eligibleAt <= now.millisecondsSinceEpoch;
+
+  bool accessRestricted(DateTime now) =>
+      failureKind == 'restricted' &&
+      (retryNotBefore ?? 0) > now.millisecondsSinceEpoch;
 
   Duration interval(DateTime now) {
     final minute = now.hour * 60 + now.minute;
@@ -109,7 +119,9 @@ class EducationUpdateState {
 }
 
 class EducationUpdateRepository {
-  const EducationUpdateRepository(this.database);
+  const EducationUpdateRepository(this.database, {bool? android})
+    : _android = android;
+  final bool? _android;
   final StudyFlowDatabase database;
   DeviceNoticeSettings get _store => DeviceNoticeSettings(database);
   static const _key = 'education-update';
@@ -203,8 +215,7 @@ class EducationUpdateRepository {
     final current = await initializeSchedule();
     if (!current.authenticatedOnce ||
         current.requiresUserLogin ||
-        (current.failureKind == 'restricted' &&
-            (current.retryNotBefore ?? 0) > now.millisecondsSinceEpoch) ||
+        current.accessRestricted(now) ||
         (!immediate && !current.automaticDue(now))) {
       return null;
     }
@@ -214,7 +225,9 @@ class EducationUpdateRepository {
       'lastFailure': null,
       'failureKind': null,
       'blocked': null,
-      'retryNotBefore': null,
+      // Keep the fired job's eligibility stable while its reader is running.
+      if (!(_android ?? Platform.isAndroid) || immediate)
+        'retryNotBefore': null,
     });
     return current;
   });
@@ -268,6 +281,8 @@ class EducationUpdateRepository {
       change: civilKey(now),
       title: switch (kind) {
         'official_login' => '教务官方登录未完成，请打开学序继续',
+        'restricted' when current.blocked == 'restricted' =>
+          '学校限制了访问，已暂停自动更新，请稍后在学序确认',
         'restricted' => '教务更新受访问限制，已安排稍后重试',
         'timeout' => '教务自动更新超时，请打开学序查看',
         _ => '教务自动更新未完成，请打开学序查看',
@@ -294,6 +309,11 @@ class EducationUpdateRepository {
     bool verifiedOfficialLogin = false,
   }) => database.transaction(() async {
     final current = await initializeSchedule();
+    if (current.blocked == 'restricted' &&
+        (!verifiedOfficialLogin ||
+            current.accessRestricted(now ?? DateTime.now()))) {
+      return;
+    }
     final recovered =
         current.blocked == 'authentication' ||
         (verifiedOfficialLogin && current.failureKind == 'restricted');
@@ -301,6 +321,7 @@ class EducationUpdateRepository {
       'authenticatedOnce': true,
       'lastConnected': now?.millisecondsSinceEpoch ?? current.lastConnected,
       if (recovered) ...{
+        if (!current.inFlight) 'phase': 'pending',
         'blocked': null,
         'lastFailure': null,
         'failureKind': null,
@@ -344,6 +365,11 @@ class EducationUpdateRepository {
           return;
         }
         final current = await initializeSchedule();
+        if (current.blocked == 'restricted' &&
+            !result.restricted &&
+            current.accessRestricted(now)) {
+          return;
+        }
         final type = switch (result) {
           _ when result.status == 'login_incomplete' => 'official_login',
           _ when result.requiresManualAuthentication => 'authentication',
@@ -357,9 +383,11 @@ class EducationUpdateRepository {
           _ when result.needsLogin => 'session',
           _ => 'data',
         };
-        final blocked = type == 'authentication' || type == 'official_login'
-            ? 'authentication'
-            : current.blocked;
+        final blocked = switch (type) {
+          'restricted' when _android ?? Platform.isAndroid => 'restricted',
+          'authentication' || 'official_login' => 'authentication',
+          _ => current.blocked,
+        };
         await _patch(current, {
           'lastFailure': result.message,
           'failureKind': type,

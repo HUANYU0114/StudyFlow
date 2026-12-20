@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../design/components.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/ai_candidate.dart';
 import '../../integrations/ai_provider.dart';
 
 final aiProvider = Provider<AiProvider>(
@@ -132,7 +133,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
         result = await provider.complete(
           settings,
           AiRequest(
-            'Return only a JSON object with string color set to red, green, or blue based on the image.',
+            'Device context: ${AiContext(DateTime.now(), null).prompt}\nReturn only a JSON object with string color set to red, green, or blue based on the image.',
             'Report the dominant color in the image.',
             [png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes)],
           ),
@@ -141,7 +142,7 @@ class _AiSettingsPageState extends ConsumerState<AiSettingsPage> {
         result = await provider.complete(
           settings,
           AiRequest(
-            'Return exactly one JSON object with a boolean ok field set to true.',
+            'Device context: ${AiContext(DateTime.now(), null).prompt}\nReturn exactly one JSON object with a boolean ok field set to true.',
             'Connection test.',
           ),
         );

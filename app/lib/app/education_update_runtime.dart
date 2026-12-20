@@ -350,6 +350,7 @@ class EducationUpdateRuntime {
           await updates.observed(failure, now);
           return status;
         }
+        if (Platform.isAndroid) session.studentPageVerified();
       } else {
         status.add(
           _scheduled

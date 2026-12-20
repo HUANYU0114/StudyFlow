@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,7 +34,10 @@ class EducationSettingsPage extends ConsumerStatefulWidget {
       _EducationSettingsPageState();
 }
 
-class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
+class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage>
+    with WidgetsBindingObserver {
+  int _loadId = 0;
+  Timer? _deadline;
   late final _updates = EducationUpdateRepository(ref.read(databaseProvider));
   late final _runtime = ref.read(educationUpdateRuntimeProvider);
   final _education = EducationBoundary();
@@ -40,30 +45,50 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
   Set<EducationDataset> _scopes = const {};
   ({bool enabled, int multiplier, Set<EducationDataset> scopes})? _draft;
   String? _message;
-  List<String> _trace = const [];
+
   List<String> _lastRun = const [];
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
+  @override
+  void dispose() {
+    _deadline?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _load();
+  }
+
   Future<void> _load() async {
+    final id = ++_loadId;
     try {
       final state = await _updates.initializeSchedule();
       final scopes = await _updates.scopes();
       final lastRun = await _updates.lastRun();
-      if (mounted) {
+      if (mounted && id == _loadId) {
+        _deadline?.cancel();
+        final wait = state.eligibleAt - DateTime.now().millisecondsSinceEpoch;
+        if (wait > 0 && (state.automatic || state.blocked == 'restricted')) {
+          _deadline = Timer(Duration(milliseconds: wait + 1), _load);
+        }
         setState(() {
+          if (!_busy) _message = null;
           _state = state;
           _scopes = scopes;
           _lastRun = lastRun;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _message = '无法读取本机教务状态。');
+      if (mounted && id == _loadId) setState(() => _message = '无法读取本机教务状态。');
     }
   }
 
@@ -72,7 +97,6 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
     setState(() {
       _busy = true;
       _message = null;
-      _trace = const [];
     });
     try {
       await action();
@@ -86,39 +110,60 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
     }
   }
 
+  DateTime? _studentPageAt;
+
   Future<void> _openOfficial({required bool direct}) => _act(() async {
     await _runtime.enterManual();
     try {
+      _studentPageAt = null;
+      final android = defaultTargetPlatform == TargetPlatform.android;
+      if (android && (await _updates.read()).accessRestricted(DateTime.now())) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('学校限制了访问，请等到下次可更新时再试。')));
+        }
+        return;
+      }
       if (!mounted) return;
-      final ready = direct
-          ? await _education.openOfficial()
-          : await _education.authenticate();
-      if (!ready || !mounted) return;
+      final login = direct
+          ? await _education.officialPageStatus()
+          : await _education.officialLogin();
+      if (android && login == 'restricted') {
+        const failure = EducationPageResult('restricted', stage: '官方登录');
+        await _updates.observed(failure, DateTime.now());
+        if (mounted) ref.read(educationUpdateRevisionProvider.notifier).state++;
+        return;
+      }
+      if (login != 'ready' || !mounted) return;
+      if (android) _studentPageAt = DateTime.now();
       await _updates.authenticated(
         now: DateTime.now(),
         verifiedOfficialLogin: !direct,
       );
+      if (mounted) ref.read(educationUpdateRevisionProvider.notifier).state++;
     } finally {
       _runtime.leaveManual();
     }
   });
 
   Future<void> _manualImport() => _act(() async {
+    final verified = _studentPageAt;
+    _studentPageAt = null;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         settings: const RouteSettings(name: '/settings/education/import'),
-        builder: (_) => const EducationImportPage(),
+        builder: (_) => EducationImportPage(studentPageAt: verified),
       ),
     );
   });
 
   Future<void> _runUpdate() => _act(() async {
     final trace = await _runtime.run(DateTime.now(), immediate: true);
-    if (mounted) {
-      setState(() {
-        _trace = trace;
-        _message = trace.lastOrNull;
-      });
+    if (mounted && trace.contains('未启动')) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(trace.last)));
     }
   });
 
@@ -165,6 +210,7 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
       _ when !state.authenticatedOnce => '等待首次官方登录',
       _ when retry != null && retry > now.millisecondsSinceEpoch =>
         '更新未完成，${_time(context, retry)}后可重试',
+      _ when state.blocked == 'restricted' => '自动更新已暂停，请确认学校允许访问后点击立即更新',
       _ when state.automaticDue(now) => '已到期，待更新',
       _ when state.phase == 'failed' => '最近更新未完成',
       _ when state.phase == 'succeeded' => '最近一次更新成功',
@@ -205,7 +251,7 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
                 title: const Text('最近尝试'),
                 subtitle: Text(_time(context, state.lastAttempt)),
               ),
-            if (state.automatic)
+            if (state.automatic && state.blocked != 'restricted')
               ListTile(
                 title: const Text('下次检查时间'),
                 subtitle: Text(
@@ -442,11 +488,14 @@ class _EducationSettingsPageState extends ConsumerState<EducationSettingsPage> {
                         ),
                       ],
                     ),
-                  if (ref.watch(developerModeProvider) && _trace.isNotEmpty)
+                  if (ref.watch(developerModeProvider) &&
+                      _lastRun.isNotEmpty &&
+                      view != _EducationView.automatic)
                     ExpansionTile(
-                      title: const Text('教务执行日志'),
+                      title: const Text('历史更新日志'),
                       children: [
-                        for (final line in _trace) ListTile(title: Text(line)),
+                        for (final line in _lastRun)
+                          ListTile(title: Text(line)),
                       ],
                     ),
                 ],

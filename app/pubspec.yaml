@@ -1,7 +1,7 @@
 name: studyflow
 description: StudyFlow offline-first academic planner.
 publish_to: none
-version: 0.11.0+11001
+version: 0.11.1+11002
 environment:
   sdk: ^3.10.8
   flutter: '>=3.38.9'

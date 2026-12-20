@@ -5,6 +5,8 @@ import 'academic.dart';
 import 'item_timing.dart';
 import 'local_item.dart';
 
+part 'ai_temporal.dart';
+
 enum AiKind {
   schedule('日程'),
   todo('待办'),
@@ -51,6 +53,7 @@ const aiFields = {
 };
 
 const _itemFields = {
+  'duration',
   'title',
   'date',
   'lastDate',
@@ -75,6 +78,7 @@ const aiKindFields = {
     'previousDate',
   },
   AiKind.exam: {
+    'duration',
     'title',
     'date',
     'lastDate',
@@ -138,6 +142,8 @@ class AiContext {
         input.compareTo('2200-12-31') <= 0) {
       return input;
     }
+    final named = _relativeDay(input, now);
+    if (named != null) return named;
     final relative = RegExp(r'^([+-]?[0-9]{1,3})d$').firstMatch(input);
     if (relative != null) {
       return civilKey(shiftDay(civilDay(now), int.parse(relative[1]!)));
@@ -157,6 +163,10 @@ class AiContext {
   String get prompt => jsonEncode({
     'today': civilKey(civilDay(now)),
     'localTime': now.toIso8601String(),
+    'weekday': now.weekday,
+    'weekdayName': '星期${'一二三四五六日'[now.weekday - 1]}',
+    'timeZone': now.timeZoneName,
+    'monday': civilKey(shiftDay(civilDay(now), 1 - now.weekday)),
     'utcOffsetMinutes': now.timeZoneOffset.inMinutes,
     if (term case final semester?) 'term': semester.toJson(),
     if (term case final semester?) 'week': semester.weekOf(civilDay(now)),
@@ -165,7 +175,11 @@ class AiContext {
 
 // Shared by model responses, the edit form, preview and confirmed changes.
 // Keep unresolved midnight intact until a target date is available.
-Map<String, String> _canonicalFields(AiKind kind, Map<String, String> raw) {
+Map<String, String> _canonicalFields(
+  AiKind kind,
+  AiAction action,
+  Map<String, String> raw,
+) {
   final result = {
     for (final field in raw.entries)
       if (field.value.trim().isNotEmpty)
@@ -183,6 +197,55 @@ Map<String, String> _canonicalFields(AiKind kind, Map<String, String> raw) {
     result[key] = civilKey(shiftDay(parseCivilDay(base), 1));
     result[clock] = '00:00';
   }
+  final start = result['start'];
+  final date = result['date'];
+  if (kind != AiKind.todo &&
+      date != null &&
+      LocalItem.isCivilDate(date) &&
+      start != null &&
+      _clock(start) != null &&
+      start != '24:00' &&
+      result['allDay'] != 'true') {
+    final end = result['end'];
+    final duration = result['duration'];
+    if (end == null &&
+        (duration != null ||
+            action == AiAction.add && result['lastDate'] == null)) {
+      final minutes = duration == null ? aiDefaultDuration : _minutes(duration);
+      if (minutes != null && minutes > 0 && minutes <= 7 * 1440) {
+        final total = aiMinute(start)! + minutes;
+        final last = civilKey(shiftDay(parseCivilDay(date), total ~/ 1440));
+        if (result['lastDate'] == null || result['lastDate'] == last) {
+          result['end'] = aiClock(DateTime.utc(2000, 1, 1, 0, total));
+          if (last != date) result['lastDate'] = last;
+          result.remove('duration');
+        }
+      }
+    } else if (end != null &&
+        _clock(end) != null &&
+        end.compareTo(start) < 0 &&
+        result['lastDate'] == null) {
+      result['lastDate'] = civilKey(shiftDay(parseCivilDay(date), 1));
+    }
+  }
+  if (result['duration'] != null &&
+      result['end'] != null &&
+      start != null &&
+      date != null &&
+      LocalItem.isCivilDate(date) &&
+      LocalItem.isCivilDate(result['lastDate'] ?? date) &&
+      _clock(start) != null &&
+      _clock(result['end']!) != null) {
+    final days = parseCivilDay(
+      result['lastDate'] ?? date,
+    ).difference(parseCivilDay(date)).inDays;
+    if (days * 1440 +
+            aiMinute(result['end'], allowDayEnd: true)! -
+            aiMinute(start, allowDayEnd: true)! ==
+        _minutes(result['duration']!)) {
+      result.remove('duration');
+    }
+  }
   return result;
 }
 
@@ -196,7 +259,7 @@ class AiCandidate {
     this.reviewReason,
     Iterable<String> clear = const [],
     Iterable<String> uncertain = const [],
-  }) : fields = Map.unmodifiable(_canonicalFields(kind, fields)),
+  }) : fields = Map.unmodifiable(_canonicalFields(kind, action, fields)),
        uncertain = List.unmodifiable(uncertain),
        clear = Set.unmodifiable(clear);
 
@@ -270,7 +333,15 @@ AiBatch parseAiBatch(
   for (final (index, row) in rows.indexed) {
     final prefix = '第${index + 1}条';
     try {
-      candidates.add(_parseCandidate(row, context, offered, source));
+      candidates.add(
+        _parseCandidate(
+          row,
+          context,
+          offered,
+          source,
+          rows.length == 1 ? sourceText : null,
+        ),
+      );
     } on AiFailure catch (e) {
       rejected.add('$prefix · ${e.message}');
     } on FormatException {
@@ -293,6 +364,8 @@ List<AiCandidate> parseAiCandidates(
 
 String _normalizeField(String key, String value) {
   if (key == 'start' || key == 'end') {
+    final normalized = _clock(value);
+    if (normalized != null) return normalized;
     final match = RegExp(r'^([0-9]{1,2})[:：]([0-9]{2})$').firstMatch(value);
     if (match != null) return "${match[1]!.padLeft(2, '0')}:${match[2]}";
   }
@@ -341,6 +414,7 @@ AiCandidate _parseCandidate(
   AiContext context,
   Map<String, AiKind> offered,
   String? source,
+  String? singleSource,
 ) {
   if (item is! Map<String, dynamic>) throw const FormatException();
   String? code(Object? input) =>
@@ -410,6 +484,9 @@ AiCandidate _parseCandidate(
   }
   for (final alias in {
     'name': 'title',
+    if (allowed.contains('duration')) 'durationMinutes': 'duration',
+    if (allowed.contains('date')) 'startDate': 'date',
+    if (allowed.contains('lastDate')) 'endDate': 'lastDate',
     'startTime': 'start',
     'endTime': 'end',
     if (kind == AiKind.todo) 'dueDate': 'date',
@@ -441,6 +518,10 @@ AiCandidate _parseCandidate(
       clear.add(value);
     }
   }
+  final times = _NoticeTimes(
+    singleSource ?? (reviewReason == null ? evidence : ''),
+    context,
+  );
   final fields = <String, String>{};
   final uncertain = <String>{};
   for (final key in unsure) {
@@ -483,7 +564,11 @@ AiCandidate _parseCandidate(
               'teacher',
               'campus',
             }.contains(entry.key)) &&
-        !_supportedBySource(entry.key, clean, source)) {
+        !_supportedBySource(entry.key, clean, source) &&
+        !(_dateFields.contains(entry.key) &&
+            times.days.contains(context.resolve(clean))) &&
+        !({'start', 'end'}.contains(entry.key) &&
+            times.clocks.contains(clean))) {
       uncertain.add(entry.key);
       continue;
     }
@@ -497,6 +582,44 @@ AiCandidate _parseCandidate(
     } else {
       fields[entry.key] = clean;
     }
+  }
+  if (action == AiAction.add &&
+      {AiKind.schedule, AiKind.exam, AiKind.todo}.contains(kind) &&
+      fields['title'] != null) {
+    if (source != null &&
+        singleSource != null &&
+        evidence.isEmpty &&
+        singleSource.contains(fields['title']!) &&
+        times.days.length == 1 &&
+        times.clocks.length == 1) {
+      reviewReason = null;
+    }
+    if (source != null && reviewReason == null) {
+      times.fill(fields, uncertain, kind);
+    }
+    if (times.days.length > 1 &&
+        !fields.containsKey('lastDate') &&
+        !fields.containsKey('until') &&
+        !RegExp('次日|翌日|跨天').hasMatch(times.text)) {
+      uncertain.add('date');
+    }
+    if (kind != AiKind.todo &&
+        fields['start'] != null &&
+        fields['end'] == null &&
+        times.clocks.length <= 1 &&
+        !RegExp('结束待定|结束时间待定').hasMatch(times.text)) {
+      uncertain.remove('end');
+      if (fields['duration'] == null && times.durations.isEmpty) {
+        uncertain.remove('duration');
+      }
+    }
+  }
+  if (source != null &&
+      kind != AiKind.task &&
+      fields['duration'] != null &&
+      !times.durations.contains(_minutes(fields['duration']!))) {
+    fields.remove('duration');
+    if (times.durations.isNotEmpty) uncertain.add('duration');
   }
   if (action == AiAction.add &&
       {AiKind.schedule, AiKind.exam}.contains(kind) &&
@@ -531,7 +654,9 @@ ${aiKindFields.entries.map((entry) => '${entry.key.name} ${entry.key.label}: ${e
 独立工训小项目用 schedule，仅明确修正已存在的排课用 adjustment。没给时间的待办用 todo，考试用 exam。新增时必须提取业务字段，不能仅输出操作。日程、待办、考试及课程新增必须有 title，日期不清楚时将 date 放入 uncertain，禁止把人员名当事项名。
 例如原文“2027年5月3日 8:30 焊接实训 A101”对应 {"items":[{"kind":"schedule","action":"add","fields":{"title":"焊接实训","date":"2027-05-03","start":"08:30","location":"A101"},"evidence":"2027年5月3日 8:30 焊接实训 A101","uncertain":[]}]}。不得复制示例数据。
 日期用 YYYY-MM-DD、相对当前设备日期 0d/+1d/-1d，或教学周 W3-1（第 3 周星期一）。
-通知中的「明天」若发送日期不明须标不确定，除非用户明确以设备现在为基准。没有唯一学期不写教学周推断。
+相对日以设备本地日期为基准，周一为一周开始，本周日可能就是今天。明确转发的历史通知按已知发送日期解析，基准不明或信息矛盾才标不确定。
+晚七点是19:00，半小时是30分钟。日程、考试有时长但没有结束时刻时只填duration分钟，不猜结束时刻。提前提醒不是时长。没有提供的可选字段省略，不列为不确定。
+标题提取活动本名，去掉通知、临时召开等修饰；地点原样保留，议题、议程、要求完整保留在notes。每项摘录包含对应日期和时间，禁止串用其他行。没有唯一学期不写教学周推断。
 时间用 24 小时制 HH:mm。原文 24:00 保留 24:00 和原日期，由客户端统一换成次日 00:00，禁止提前改日。lastDate 只在有明确结束日时填写。待办 date/start 为截止点。
 daily/weekly 只表示有证据的每日/每周重复。复杂周次使用 course 的 weeks（1-16、1-15/odd 或 2-16/even）。
 matches 只含有限的已有事项。用类别、日期、语义、历史名称及明确指代匹配。在已知日期不同且材料没有明确改期时不能合并。诸如“我只参加六级”是对“四六级考试”的范围缩小。

@@ -30,8 +30,26 @@ internal const val educationSso = "https://jwxt.nwpu.edu.cn/student/sso-login"
 internal fun schoolSource(uri: Uri): Boolean = uri.scheme == "https" &&
     uri.host == educationSchool && uri.userInfo == null && uri.port in setOf(-1, 443)
 
-internal fun educationTrace(mode: String, state: String) {
-    android.util.Log.i("StudyFlowEducation", "$mode $state")
+// The official SSO document can finish navigating to student/home itself.
+// Observe that one navigation only. No reload or scripted interaction.
+internal class SsoObservation(private val expired: () -> Unit) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val deadline = Runnable { if (waiting) expired() }
+    var waiting = false
+        private set
+
+    fun observe(request: WebResourceRequest, response: WebResourceResponse): Boolean {
+        if (waiting || response.statusCode != 412 || request.url.toString() != educationSso ||
+            response.responseHeaders?.keys?.any { it.equals("Retry-After", true) } == true) return false
+        waiting = true
+        handler.postDelayed(deadline, 5000)
+        return true
+    }
+
+    fun clear() {
+        waiting = false
+        handler.removeCallbacks(deadline)
+    }
 }
 
 internal fun educationPortalReady(uri: Uri): Boolean =
@@ -55,7 +73,7 @@ internal fun configureEducationSession(view: WebView) {
 
 internal val educationPageState = """
     (() => {
-      if (/访问受限|请求过于频繁|Too Many Requests|Precondition Failed/i.test((document.body?.innerText ?? '').slice(0, 200)))
+      if (/访问受限|限制访问|禁止访问|拒绝访问|请求过于频繁|访问过于频繁|Access Denied|Forbidden|Too Many Requests|Precondition Failed/i.test((document.body?.innerText ?? '').slice(0, 200)))
         return 'restricted';
       if (Array.from(document.querySelectorAll('input[type=password], input[autocomplete=one-time-code]')).some(field => field.getClientRects().length > 0))
         return 'authentication';
@@ -77,6 +95,37 @@ private val entryPaths = setOf(
 
 internal class EducationReader(private val activity: Activity) {
     private val timer = Handler(Looper.getMainLooper())
+    private var rendererInitialized = false
+    private var blank: WebView? = null
+    private val disposeBlank = Runnable { releaseBlank() }
+
+    // Some devices reject the first renderer binding after the Activity stops.
+    // This view never receives an account, a network URL, or a script.
+    fun prepareRenderer() {
+        if (rendererInitialized || view != null || activity.isFinishing ||
+            activity.isDestroyed || !activity.hasWindowFocus()) return
+        rendererInitialized = true
+        runCatching {
+            val page = WebView(activity)
+            blank = page
+            page.settings.blockNetworkLoads = true
+            page.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (blank !== view) return
+                    timer.post(disposeBlank)
+                }
+            }
+            timer.postDelayed(disposeBlank, 3000)
+            page.loadUrl("about:blank")
+        }.onFailure { releaseBlank() }
+    }
+
+    fun releaseBlank() {
+        timer.removeCallbacks(disposeBlank)
+        val page = blank ?: return
+        blank = null
+        page.destroy()
+    }
     private var view: WebView? = null
     private var pending: MethodChannel.Result? = null
     private var evaluation: MethodChannel.Result? = null
@@ -88,10 +137,14 @@ internal class EducationReader(private val activity: Activity) {
     private var documentStart = false
     private var manual = false
     private var portalStage = 0
+    private var studentPageGeneration = -1
     private var targetRoute: String? = null
     private var dialog: Dialog? = null
     private var readButton: Button? = null
     private val timeout = Runnable { close("timeout") }
+    private val sso = SsoObservation {
+        fail("restricted", 412)
+    }
 
     private fun portalHost(uri: Uri): Boolean = portalStage in 1..2 &&
         uri.scheme == "https" && uri.host in setOf("ecampus.nwpu.edu.cn", "uis.nwpu.edu.cn") &&
@@ -99,6 +152,7 @@ internal class EducationReader(private val activity: Activity) {
 
     @Suppress("SetJavaScriptEnabled")
     private fun browser(): WebView = view ?: WebView(activity).also { web ->
+        rendererInitialized = true
         view = web
         if (!manual) {
             web.alpha = 0f
@@ -110,6 +164,7 @@ internal class EducationReader(private val activity: Activity) {
         configureEducationSession(web)
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (this@EducationReader.view !== view || terminal != null) return true
                 val uri = request.url
                 if (!request.isForMainFrame) return uri.scheme != "https"
                 if ((portalStage != 1 && schoolSource(uri)) || portalHost(uri)) return false
@@ -123,6 +178,7 @@ internal class EducationReader(private val activity: Activity) {
             }
 
             override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
+                if (this@EducationReader.view !== view || terminal != null) return
                 generation++
                 ready = false
                 readButton?.isEnabled = false
@@ -134,33 +190,49 @@ internal class EducationReader(private val activity: Activity) {
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (this@EducationReader.view !== view || terminal != null) return
+                if (request.isForMainFrame && portalStage == 2 && sso.observe(request, response)) {
+                    return
+                }
                 if (request.isForMainFrame) fail(when (response.statusCode) {
                     401, 419 -> "unauthenticated"
                     403, 412, 429 -> "restricted"
                     else -> "navigation_error"
-                })
+                }, response.statusCode)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (this@EducationReader.view !== view || terminal != null) return
                 if (request.isForMainFrame) fail("navigation_error")
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
+                if (this@EducationReader.view !== view || terminal != null) return
                 val uri = Uri.parse(url)
-                if (portalStage in 1..2 || !schoolSource(uri)) return
+                // A hidden WebView may finish late. Verify an already committed
+                // student home within the existing observation deadline.
+                if (portalStage == 2 && sso.waiting && url == view.url &&
+                    schoolSource(uri) && uri.path == "/student/home") {
+                    awaitPortal(view, generation)
+                    return
+                }
+                if (portalStage in 1..2 || generation == studentPageGeneration || !schoolSource(uri)) return
                 if (!documentStart) {
                     observerScript("commit_or_finish")?.let { view.evaluateJavascript(it, null) }
                 }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (url != view.url || terminal != null) return
+                if (this@EducationReader.view !== view || url != view.url || terminal != null) return
                 val uri = Uri.parse(url)
                 val path = uri.path.orEmpty()
                 if (portalStage in 1..2) {
+                    if (portalStage == 2 && educationPortalReady(uri)) return
                     awaitPortal(view, generation)
                     return
                 }
+                // A second finish for student/home may arrive while loadUrl is queued.
+                if (generation == studentPageGeneration || ready) return
                 if (!schoolSource(uri) || !path.startsWith("/student/")) {
                     fail("wrong_page")
                     return
@@ -192,28 +264,32 @@ internal class EducationReader(private val activity: Activity) {
         }
     }
 
+    private var checkId = 0
     private fun awaitPortal(web: WebView, started: Int) {
         if (view !== web || generation != started || pending == null || portalStage !in 1..2) return
         val url = web.url ?: return
         val uri = Uri.parse(url)
-        if (portalStage == 1 && educationPortalReady(uri)) {
-            CookieManager.getInstance().flush()
-            portalStage = 2
-            educationTrace("portal-auth", "portal ready · enter SSO")
-            web.loadUrl(educationSso)
-            return
-        }
+        val stage = portalStage
+        val check = ++checkId
         web.evaluateJavascript(educationPageState) { recognized ->
-            if (view !== web || generation != started || pending == null || url != web.url) return@evaluateJavascript
+            if (check != checkId || stage != portalStage) return@evaluateJavascript
+            if (view !== web || generation != started || pending == null || url != web.url || portalStage !in 1..2) return@evaluateJavascript
             when {
                 recognized == "\"authentication\"" -> fail("authentication_required")
                 recognized == "\"restricted\"" -> fail("restricted")
-                portalStage == 2 && recognized == "\"ready\"" && schoolSource(uri) -> {
+                portalStage == 1 && recognized == "\"waiting\"" && educationPortalReady(uri) -> {
+                    CookieManager.getInstance().flush()
+                    portalStage = 2
+                    web.loadUrl(educationSso)
+                }
+                portalStage == 2 && recognized == "\"ready\"" && schoolSource(uri) &&
+                    (!sso.waiting || uri.path == "/student/home") -> {
+                    sso.clear()
+                    studentPageGeneration = generation
                     portalStage = 3
-                    educationTrace("portal-auth", "student page ready · enter requested official page")
                     web.loadUrl("https://$educationSchool${requireNotNull(targetRoute)}")
                 }
-                else -> timer.postDelayed({ awaitPortal(web, started) }, 300)
+                else -> timer.postDelayed({ if (check == checkId && stage == portalStage) awaitPortal(web, started) }, 300)
             }
         }
     }
@@ -262,7 +338,6 @@ internal class EducationReader(private val activity: Activity) {
             }.isSuccess
         }
         if (manual) showGradeDialog(web)
-        if (reusePortal) educationTrace("portal-auth", "open portal")
         web.loadUrl(if (reusePortal) educationPortal else "https://$educationSchool$route")
     }
 
@@ -327,10 +402,21 @@ internal class EducationReader(private val activity: Activity) {
         }
     }
 
-    private fun fail(code: String) {
-        if (portalStage > 0) educationTrace("portal-auth", code)
+    private fun fail(code: String, http: Int? = null) {
+        if (terminal != null) return
+        sso.clear()
         terminal = code
         ready = false
+        if (code == "restricted") {
+            view?.stopLoading()
+            val phase = when (portalStage) { 1 -> "portal"; 2 -> "sso"; else -> "business" }
+            timer.removeCallbacks(timeout)
+            val reply = pending
+            pending = null
+            reply?.success(mapOf("status" to code, "phase" to phase,
+                "reason" to if (http == null) "page" else "http", "code" to http))
+            return
+        }
         finishLoad(code)
     }
 
@@ -342,6 +428,8 @@ internal class EducationReader(private val activity: Activity) {
     }
 
     fun close(code: String = "cancelled") {
+        releaseBlank()
+        sso.clear()
         finishLoad(code)
         val evaluating = evaluation
         evaluation = null
@@ -358,6 +446,7 @@ internal class EducationReader(private val activity: Activity) {
         manual = false
         observer = null
         portalStage = 0
+        studentPageGeneration = -1
         targetRoute = null
         ready = false
         terminal = null

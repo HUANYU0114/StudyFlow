@@ -218,6 +218,66 @@ void main() {
     },
   );
   test(
+    'Android restricted SSO stops the run, notifies once and holds retries',
+    () async {
+      final db = StudyFlowDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final boundary = _Boundary()..restricted = true;
+      final updates = EducationUpdateRepository(db);
+      await updates.configure(true, 1);
+      await updates.authenticated();
+      var notified = 0;
+      final runtime = EducationUpdateRuntime(
+        db,
+        boundary: boundary,
+        clock: () => now,
+        changed: () => fail('unexpected write'),
+        noticeReady: () => notified++,
+      );
+      final due = (await updates.read()).eligibleAt;
+      expect(await runtime.scheduledRead(due), 'failed');
+      final state = await updates.read();
+      expect(state.accessRestricted(now), isTrue);
+      expect(state.lastSuccess, isNull);
+      expect(await runtime.scheduledRead(due), 'pending');
+      expect(await runtime.scheduledRead(state.eligibleAt), 'pending');
+      expect(boundary.portalReads, 1);
+      expect(boundary.officialLogins, 0);
+      expect(notified, 1);
+      expect(await NoticeRepository(db).list(now), hasLength(1));
+    },
+  );
+
+  test('verified student page skips portal only for this session', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('app.studyflow.mobile/education');
+    final entries = <bool>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'loadEducation') {
+        entries.add(call.arguments['reusePortal'] == true);
+        return {
+          'status': 'restricted',
+          'reason': 'http',
+          'phase': 'sso',
+          'code': 412,
+        };
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final reader = EducationBoundary();
+    final verified = EducationReadSession()..studentPageVerified();
+    final first = await reader.readTerms(
+      cancelled: () => false,
+      session: verified,
+    );
+    expect(first.result.message, contains('教务单点登录 · HTTP 412'));
+    await reader.readTerms(cancelled: () => false, session: verified);
+    await reader.readTerms(cancelled: () => false);
+    expect(entries, [false, true]);
+  });
+  test(
     'Android scheduled authentication failure never opens an Activity',
     () async {
       final db = StudyFlowDatabase(NativeDatabase.memory());

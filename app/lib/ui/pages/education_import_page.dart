@@ -25,7 +25,8 @@ import '../../integrations/education_boundary.dart';
 import 'academic_page.dart';
 
 class EducationImportPage extends ConsumerStatefulWidget {
-  const EducationImportPage({super.key});
+  const EducationImportPage({super.key, this.studentPageAt});
+  final DateTime? studentPageAt;
 
   @override
   ConsumerState<EducationImportPage> createState() =>
@@ -46,6 +47,17 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
   jwxt.TermRef? _selected;
   EducationDataset? _reading;
   bool _connected = false;
+  DateTime? _catalogVerified;
+
+  Future<bool> _restricted() async {
+    if (!Platform.isAndroid) return false;
+    final state = await _updates.read();
+    if (!mounted) return true;
+    if (!state.accessRestricted(DateTime.now())) return false;
+    setState(() => _status = '学校限制了访问，本次已停止，请等到下次可更新时再试。');
+    return true;
+  }
+
   bool _termsReady = false;
   bool get _ready => _connected && _termsReady;
   bool _fetching = false;
@@ -67,7 +79,15 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
         unawaited(
           _run(() async {
             await ready;
-            if (mounted) await _refreshTerms();
+            if (mounted) {
+              final verified = widget.studentPageAt;
+              await _refreshTerms(
+                verifiedOfficialLogin:
+                    verified != null &&
+                    DateTime.now().difference(verified) <
+                        const Duration(minutes: 2),
+              );
+            }
           }),
         );
       }
@@ -111,7 +131,16 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
   }
 
   Future<void> _refreshTerms({bool verifiedOfficialLogin = false}) async {
-    final catalog = await _education.readTerms(cancelled: () => !mounted);
+    if (await _restricted()) return;
+    _catalogVerified = null;
+    final session = EducationReadSession();
+    if (Platform.isAndroid && verifiedOfficialLogin) {
+      session.studentPageVerified();
+    }
+    final catalog = await _education.readTerms(
+      cancelled: () => !mounted,
+      session: session,
+    );
     if (!mounted) return;
     final previous = _selected?.termId;
     final today = civilDay(DateTime.now());
@@ -119,8 +148,9 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
     final result = catalog.result;
     final connected =
         !result.stopsCollection &&
-        (verifiedOfficialLogin ||
+        (verifiedOfficialLogin && !Platform.isAndroid ||
             (terms.isNotEmpty || result.available) && !result.transportFailure);
+    if (connected && terms.isNotEmpty) _catalogVerified = DateTime.now();
     if (connected && !result.transportFailure && !verifiedOfficialLogin) {
       await _updates.authenticated(now: DateTime.now());
     } else if (!connected || result.transportFailure) {
@@ -162,7 +192,15 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
   }
 
   Future<void> _login() => _run(() async {
-    if (await _education.authenticate() && mounted) {
+    if (await _restricted()) return;
+    final login = await _education.officialLogin();
+    if (Platform.isAndroid && login == 'restricted') {
+      const failure = EducationPageResult('restricted', stage: '官方登录');
+      await _updates.observed(failure, DateTime.now());
+      if (mounted) setState(() => _status = failure.message);
+      return;
+    }
+    if (login == 'ready' && mounted) {
       await _updates.authenticated(
         now: DateTime.now(),
         verifiedOfficialLogin: true,
@@ -228,6 +266,7 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
       _results[EducationDataset.exams]?.status == 'empty';
 
   Future<void> _collect() => _run(() async {
+    if (await _restricted()) return;
     final term = _selected;
     if (term == null) return;
     final remaining = _unfinished;
@@ -239,6 +278,13 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
       _examDiagnostics = null;
     });
     final session = EducationReadSession();
+    final verified = _catalogVerified;
+    _catalogVerified = null;
+    if (Platform.isAndroid &&
+        verified != null &&
+        DateTime.now().difference(verified) < const Duration(minutes: 2)) {
+      session.studentPageVerified();
+    }
     try {
       for (final kind in queue) {
         if (_cancelled || !mounted) return;
@@ -360,6 +406,7 @@ class _EducationImportPageState extends ConsumerState<EducationImportPage> {
   }
 
   Future<void> _readOfficialGrades() => _run(() async {
+    if (await _restricted()) return;
     final result = await _education.collectGrades(
       terms: _terms,
       cancelled: () => !mounted,

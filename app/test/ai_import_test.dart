@@ -359,6 +359,83 @@ void main() {
   );
 
   testWidgets(
+    'batch selection excludes invalid and overlapping rows and keeps the remainder',
+    (tester) async {
+      final provider = _FakeAi();
+      final store = AiSettingsStore(_Vault());
+      await store.save(
+        AiSettings('https://example.test/v1', 'model', 'fixture', false),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(database),
+            aiProvider.overrideWithValue(provider),
+            aiSettingsStoreProvider.overrideWithValue(store),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => AiImportPage(clock: () => _now),
+                    ),
+                  ),
+                  child: const Text('Open AI'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open AI'));
+      await tester.pumpAndSettle();
+      expect(provider.calls, 0);
+      const material = '今天上午九点 排练\n今天上午九点 练习\n明天下午三点 交流\n会面待定';
+      provider.pending = Future.value(
+        jsonEncode([
+          for (final line in material.split('\n'))
+            {
+              'kind': 'schedule',
+              'action': 'add',
+              'fields': {'title': line.split(' ').last},
+              'evidence': line,
+            },
+        ]),
+      );
+      await tester.enterText(find.byType(TextField).first, material);
+      Future<void> recognize() async {
+        final button = find.text('识别');
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.textContaining('example.test'), findsOneWidget);
+        await tester.tap(find.text('发送识别'));
+        await tester.pumpAndSettle();
+      }
+
+      await recognize();
+      final batch = find.text('勾选无警告新增项');
+      await tester.ensureVisible(batch);
+      await tester.tap(batch);
+      await tester.pumpAndSettle();
+      final confirm = find.text('导入已选（2）');
+      await tester.scrollUntilVisible(confirm, 350);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认写入'));
+      await tester.pumpAndSettle();
+      expect(
+        (await items.listActive()).map((e) => e.title),
+        unorderedEquals(['排练', '交流']),
+      );
+      expect(find.textContaining('其余内容已保留'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'explicit request, network failure preserves input, cancellation writes nothing',
     (tester) async {
       final provider = _FakeAi();
